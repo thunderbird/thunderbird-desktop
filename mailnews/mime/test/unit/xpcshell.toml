@@ -69,3 +69,5 @@ tags = ["smime"]
 ["test_structured_headers.js"]
 
 ["test_text_attachment.js"]
+
+["test_uuencode_begin_line.js"]
