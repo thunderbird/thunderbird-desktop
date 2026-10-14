@@ -1530,6 +1530,10 @@ pref("mail.inappnotifications.bypass-filtering", false);
 pref("mail.inappnotifications.isFlatpak", false);
 pref("mail.inappnotifications.isSnap", false);
 
+// Whether a Thundermail OAuth account has been detected.
+// Used for in-app notification targeting.
+pref("mail.inappnotifications.hasThundermailAccount", false);
+
 #ifdef NIGHTLY_BUILD
 // Enable the new experimental conversation view based on Gloda.
 pref("mail.thread.conversation.enabled", false);
