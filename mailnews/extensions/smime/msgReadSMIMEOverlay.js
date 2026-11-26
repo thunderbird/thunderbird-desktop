@@ -34,6 +34,22 @@ function showImapSignatureUnknown() {
 }
 
 /**
+ * @param {?nsIX509Cert} cert
+ * @returns {string} The first e-mail address identifying the certificate's
+ *   owner, or an empty string.
+ */
+function getCertEmailAddress(cert) {
+  if (!cert) {
+    return "";
+  }
+  return (
+    Cc["@mozilla.org/nsCMSSecureMessage;1"]
+      .getService(Ci.nsICMSSecureMessage)
+      .getIdentityEmailAddresses(cert)[0] || ""
+  );
+}
+
+/**
  * Populate the message security popup panel with S/MIME data.
  */
 function loadSmimeMessageSecurityInfo() {
@@ -203,10 +219,8 @@ function loadSmimeMessageSecurityInfo() {
     if (gSignerCert.subjectName) {
       document.getElementById("signedBy").textContent = gSignerCert.commonName;
     }
-    if (gSignerCert.emailAddress) {
-      document.getElementById("signerEmail").textContent =
-        gSignerCert.emailAddress;
-    }
+    document.getElementById("signerEmail").textContent =
+      getCertEmailAddress(gSignerCert);
     if (gSignerCert.issuerName) {
       document.getElementById("sigCertIssuedBy").textContent =
         gSignerCert.issuerCommonName;
@@ -219,10 +233,8 @@ function loadSmimeMessageSecurityInfo() {
       document.getElementById("encryptedFor").textContent =
         gEncryptionCert.commonName;
     }
-    if (gEncryptionCert.emailAddress) {
-      document.getElementById("recipientEmail").textContent =
-        gEncryptionCert.emailAddress;
-    }
+    document.getElementById("recipientEmail").textContent =
+      getCertEmailAddress(gEncryptionCert);
     if (gEncryptionCert.issuerName) {
       document.getElementById("encCertIssuedBy").textContent =
         gEncryptionCert.issuerCommonName;

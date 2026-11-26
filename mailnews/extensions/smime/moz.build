@@ -21,6 +21,10 @@ XPIDL_SOURCES += [
 
 XPIDL_MODULE = "msgsmime"
 
+EXPORTS.mozilla.mailnews += [
+    "SMimeCertEmail.h",
+]
+
 UNIFIED_SOURCES += [
     "nsCertGen.cpp",
     "nsCertPicker.cpp",
@@ -28,6 +32,7 @@ UNIFIED_SOURCES += [
     "nsCMSSecureMessage.cpp",
     "nsEncryptedSMIMEURIsService.cpp",
     "nsMsgComposeSecure.cpp",
+    "SMimeCertEmail.cpp",
 ]
 
 FINAL_LIBRARY = "mail"
