@@ -19,6 +19,7 @@
 #include "nsMsgLocalSearch.h"
 #include "nsComponentManagerUtils.h"
 #include "nsServiceManagerUtils.h"
+#include "nsThreadUtils.h"
 
 NS_IMPL_ISUPPORTS(nsMsgSearchSession, nsIMsgSearchSession, nsIUrlListener,
                   nsISupportsWeakReference)
@@ -207,6 +208,7 @@ nsMsgSearchSession::AddAllScopes(nsMsgSearchScopeValue attrib) {
 
 NS_IMETHODIMP nsMsgSearchSession::Search(nsIMsgWindow* aWindow) {
   AUTO_PROFILER_LABEL("nsMsgSearchSession::Search", MAILNEWS);
+  m_searchGeneration++;
   nsresult rv = Initialize();
   NS_ENSURE_SUCCESS(rv, rv);
 
@@ -391,8 +393,21 @@ nsresult nsMsgSearchSession::GetNextUrl() {
 
     nsCOMPtr<nsIMsgWindow> msgWindow(do_QueryReferent(m_msgWindowWeak));
     if (NS_SUCCEEDED(rv) && msgService && currentTerm)
-      msgService->Search(this, msgWindow, currentTerm->m_folder, m_runningUrl);
-    return rv;
+      rv = msgService->Search(this, m_interactive, currentTerm->m_folder,
+                              m_runningUrl);
+    if (NS_FAILED(rv)) {
+      // The url didn't run, so it won't tell us it's done. Do that from the
+      // event loop, so that failing in many folders in a row doesn't recurse.
+      return NS_DispatchToCurrentThread(NS_NewRunnableFunction(
+          "nsMsgSearchSession::GetNextUrl",
+          [self = RefPtr{this}, generation = m_searchGeneration, rv] {
+            // A new search may have started in the meantime.
+            if (self->m_searchGeneration == generation) {
+              self->OnStopRunningUrl(nullptr, rv);
+            }
+          }));
+    }
+    return NS_OK;
   }
   return NS_OK;
 }
