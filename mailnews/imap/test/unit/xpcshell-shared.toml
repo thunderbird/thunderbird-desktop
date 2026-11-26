@@ -91,6 +91,8 @@ tags = ["foldernames"]
 
 ["test_imapSearch.js"]
 
+["test_imapSearchLiteral.js"]
+
 ["test_imapStatusCloseDBs.js"]
 
 ["test_imapStoreMsgOffline.js"]
@@ -102,6 +104,10 @@ tags = ["foldernames"]
 ["test_imapUrlMessageIds.js"]
 
 ["test_imapUrls.js"]
+
+["test_imapUrlSearchCriteria.js"]
+
+["test_imapVirtualFolderReuse.js"]
 
 ["test_largeOfflineStore.js"]
 run-if = [
