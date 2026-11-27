@@ -106,6 +106,8 @@ tags = ["caldav", "oauth"]
 
 ["test_freebusy_service.js"]
 
+["test_ical_value_param.js"]
+
 ["test_ics.js"]
 
 ["test_ics_parser.js"]
