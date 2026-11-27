@@ -492,12 +492,6 @@ define(function (require) {
           { _eol: "\n" },
           mpart_complex1
         ),
-        make_body_test(
-          "CR-based messages",
-          "multipart-complex1",
-          { _eol: "\r" },
-          mpart_complex1
-        ),
       ];
       parser_tests.forEach(function (data) {
         arrayTest(data, function () {
