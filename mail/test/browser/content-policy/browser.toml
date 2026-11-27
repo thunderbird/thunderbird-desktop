@@ -38,3 +38,5 @@ skip-if = [
 ["browser_newsContentPolicy.js"]
 
 ["browser_pluginsPolicy.js"]
+
+["browser_svgResourcePolicy.js"]

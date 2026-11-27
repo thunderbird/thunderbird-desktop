@@ -19,6 +19,7 @@
 #include "nsMsgUtils.h"
 #include "nsThreadUtils.h"
 #include "mozilla/mailnews/MimeHeaderParser.h"
+#include "mozilla/dom/Document.h"
 #include "mozilla/dom/HTMLImageElement.h"
 #include "nsINntpUrl.h"
 #include "nsILoadInfo.h"
@@ -306,6 +307,17 @@ nsMsgContentPolicy::ShouldLoad(nsIURI* aContentLocation, nsILoadInfo* aLoadInfo,
   RefPtr<mozilla::dom::BrowsingContext> targetContext;
   rv = aLoadInfo->GetTargetBrowsingContext(getter_AddRefs(targetContext));
   NS_ENSURE_SUCCESS(rv, NS_OK);
+
+  if (!targetContext) {
+    // External resource documents, like an SVG referenced by a CSS filter,
+    // have no browsing context of their own. Use their display document's.
+    nsINode* loadingNode = aLoadInfo->LoadingNode();
+    if (dom::Document* displayDocument =
+            loadingNode ? loadingNode->OwnerDoc()->GetDisplayDocument()
+                        : nullptr) {
+      targetContext = displayDocument->GetBrowsingContext();
+    }
+  }
 
   if (!targetContext) {
     *aDecision = nsIContentPolicy::ACCEPT;
