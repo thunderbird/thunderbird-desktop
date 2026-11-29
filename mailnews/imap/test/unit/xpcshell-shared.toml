@@ -150,6 +150,8 @@ support-files = [
 
 ["test_imapSearch.js"]
 
+["test_imapSearchLiteral.js"]
+
 ["test_imapSelectFailedMyRights.js"]
 
 ["test_imapStartTLS.js"]
@@ -169,6 +171,8 @@ support-files = [
 ["test_imapUrlFolderPath.js"]
 
 ["test_imapUrlMessageIds.js"]
+
+["test_imapUrlSearchCriteria.js"]
 
 ["test_imapVirtualFolderReuse.js"]
 
