@@ -7995,6 +7995,7 @@ void nsImapProtocol::Search(const char* searchCriteria, bool useUID,
   // the search criteria can contain string literals, which means we
   // need to break up the protocol string by CRLF's, and after sending CRLF,
   // wait for the server to respond OK before sending more data
+  const nsCString command(protocolString);
   nsresult rv;
   int32_t crlfIndex;
   while ((crlfIndex = protocolString.Find(CRLF)) != kNotFound &&
@@ -8003,13 +8004,19 @@ void nsImapProtocol::Search(const char* searchCriteria, bool useUID,
     tempProtocolString = StringHead(protocolString, crlfIndex + 2);
     rv = SendData(tempProtocolString.get());
     if (NS_FAILED(rv)) return;
-    ParseIMAPandCheckForNewMail();
+    ParseIMAPandCheckForNewMail(command.get());
+    // Unless the server asked for the literal, the rest would be taken as a
+    // new command.
+    if (!GetServerStateParser().WaitingForMoreClientInput() ||
+        !GetServerStateParser().LastCommandSuccessful()) {
+      return;
+    }
     protocolString.Cut(0, crlfIndex + 2);
   }
   protocolString.Append(CRLF);
 
   rv = SendData(protocolString.get());
-  if (NS_SUCCEEDED(rv)) ParseIMAPandCheckForNewMail();
+  if (NS_SUCCEEDED(rv)) ParseIMAPandCheckForNewMail(command.get());
 }
 
 void nsImapProtocol::Copy(const char* messageList,
