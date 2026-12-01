@@ -50,7 +50,7 @@ pub fn initialize(cfg: Configuration) {
     };
 
     _ = PingBuilder::new("store1").with_send_if_empty(true).build();
-    glean::initialize(cfg, client_info, None);
+    glean::initialize(cfg, client_info);
 }
 
 pub struct PingBuilder {
