@@ -12,7 +12,7 @@ from importlib import import_module
 from mozilla_taskgraph.util.attributes import release_level
 
 # gecko_taskgraph.util.attributes
-INTEGRATION_PROJECTS = set({})
+INTEGRATION_PROJECTS = {"comm-autoland"}
 
 TRUNK_PROJECTS = INTEGRATION_PROJECTS | {"comm-central"}
 

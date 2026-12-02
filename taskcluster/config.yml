@@ -167,6 +167,7 @@ partner-urls:
 
 task-priority:
     by-project:
+        'comm-autoland': 'medium'
         'comm-central': 'medium'
         'comm-beta':
             by-shipping:

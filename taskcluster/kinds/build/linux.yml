@@ -249,7 +249,7 @@ linux64-asan/opt:
             - builds/releng_base_linux_64_builds.py
         custom-build-variant-cfg: asan-tc
         tooltool-downloads: public
-    run-on-projects: ['comm-central']
+    run-on-projects: ['trunk']
     use-sccache: true
     optimization:
         skip-unless-backstop: null
@@ -287,7 +287,7 @@ linux64-asan-fuzzing/opt:
             - builds/releng_base_linux_64_builds.py
         custom-build-variant-cfg: fuzzing-asan-tc
         tooltool-downloads: public
-    run-on-projects: ['comm-central']
+    run-on-projects: ['trunk']
     use-sccache: true
     optimization:
         skip-unless-backstop: null
@@ -322,7 +322,7 @@ linux64-tsan/opt:
             - builds/releng_base_linux_64_builds.py
         custom-build-variant-cfg: tsan-tc
         tooltool-downloads: public
-    run-on-projects: ['comm-central']
+    run-on-projects: ['trunk']
     use-sccache: true
     optimization:
         skip-unless-backstop: null
@@ -356,7 +356,7 @@ linux64-aarch64/opt:
             - builds/taskcluster_base_thunderbird.py
             - builds/releng_base_linux_64_builds.py
         tooltool-downloads: public
-    run-on-projects: ['comm-central']
+    run-on-projects: ['trunk']
     use-sccache: true
     optimization:
         skip-unless-backstop: null
@@ -394,7 +394,7 @@ linux64-aarch64/debug:
             stage_platform: linux64-aarch64-debug
         custom-build-variant-cfg: debug
         tooltool-downloads: public
-    run-on-projects: ['comm-central']
+    run-on-projects: ['trunk']
     use-sccache: true
     optimization:
         skip-unless-backstop: null
@@ -437,7 +437,7 @@ linux64-aarch64-shippable/opt:
             - builds/releng_base_linux_64_builds.py
             - taskcluster_nightly.py
         tooltool-downloads: public
-    run-on-projects: ['comm-central']
+    run-on-projects: ['trunk']
     run-on-releases: [nightly]
     optimization:
         never: null

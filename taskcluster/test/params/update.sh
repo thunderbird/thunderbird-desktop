@@ -18,6 +18,9 @@ for f in "${files[@]}"; do
     filter='.owner="user@example.com"'
 
     case $repo in
+        ca)
+            repo=comm-autoland
+            ;;
         cc)
             repo=comm-central
             ;;

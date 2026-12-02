@@ -26,6 +26,7 @@ from . import COMM
 from comm_taskgraph.files_changed import prefix_paths
 from comm_taskgraph.try_option_syntax import parse_message
 from comm_taskgraph.util.suite import is_suite_only_push
+from comm_taskgraph.util.taskgraph_attributes import TRUNK_PROJECTS
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,6 @@ FIREFOX_GIT_REPOSITORY = "https://github.com/mozilla-firefox/firefox"
 
 # Backstop defaults
 BACKSTOP_TIME_INTERVAL = 60 * 22  # minutes
-INTEGRATION_PROJECTS = {"comm-central"}
 
 PER_PROJECT_PARAMETERS = {
     "ash": {
@@ -51,6 +51,9 @@ PER_PROJECT_PARAMETERS = {
             if (method := parameters.get("target_tasks_method")) == "default"
             else method
         ),
+    },
+    "comm-autoland": {
+        "target_tasks_method": "autoland_tasks",
     },
     "comm-central": {
         "target_tasks_method": "comm_central_tasks",
@@ -182,7 +185,7 @@ def get_decision_parameters(graph_config, parameters):
         parameters,
         trust_domain="comm",
         time_interval=BACKSTOP_TIME_INTERVAL,
-        integration_projects=INTEGRATION_PROJECTS,
+        integration_projects=TRUNK_PROJECTS,
     )
 
     if "enterprise" in project:
