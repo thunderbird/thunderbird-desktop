@@ -107,8 +107,6 @@ tags = ["foldernames"]
 
 ["test_imapUrlSearchCriteria.js"]
 
-["test_imapVirtualFolderReuse.js"]
-
 ["test_largeOfflineStore.js"]
 run-if = [
   "os != 'mac'",

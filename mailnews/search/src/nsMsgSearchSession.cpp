@@ -393,7 +393,7 @@ nsresult nsMsgSearchSession::GetNextUrl() {
 
     nsCOMPtr<nsIMsgWindow> msgWindow(do_QueryReferent(m_msgWindowWeak));
     if (NS_SUCCEEDED(rv) && msgService && currentTerm)
-      rv = msgService->Search(this, m_interactive, currentTerm->m_folder,
+      rv = msgService->Search(this, msgWindow, currentTerm->m_folder,
                               m_runningUrl);
     if (NS_FAILED(rv)) {
       // The url didn't run, so it won't tell us it's done. Do that from the
