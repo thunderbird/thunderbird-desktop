@@ -14,6 +14,15 @@ function imapUrl(criteria) {
     .QueryInterface(Ci.nsIImapUrl);
 }
 
+add_setup(function () {
+  const incomingServer = MailServices.accounts.createIncomingServer(
+    "user",
+    "localhost",
+    "imap"
+  );
+  incomingServer.port = 143;
+});
+
 add_task(function test_validSearchCriteria() {
   for (const [criteria, expected] of [
     ["SEARCH%20ALL", "SEARCH ALL"],
