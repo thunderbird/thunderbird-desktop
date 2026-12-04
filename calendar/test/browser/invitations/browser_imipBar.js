@@ -205,11 +205,11 @@ add_task(async function testAcceptEncryptedInvitation() {
   transport.reset();
   const win = await openImipMessage(new FileUtils.File(getTestFilePath("data/single-event.eml")));
   const aboutMessage = win.document.getElementById("messageBrowser").contentWindow;
-  const encryptedURIService = Cc["@mozilla.org/messenger/encrypted-msg-uris-service;1"].getService(
-    Ci.nsIEncryptedMsgURIsService
-  );
+  const encryptedURIService = Cc[
+    "@mozilla.org/messenger-smime/smime-encrypted-uris-service;1"
+  ].getService(Ci.nsIEncryptedSMIMEURIsService);
   const msgURI = aboutMessage.gMessageURI;
-  encryptedURIService.rememberEncrypted(msgURI, true);
+  encryptedURIService.rememberEncrypted(msgURI);
   let event;
   try {
     const imipBar = aboutMessage.document.getElementById("imip-bar");
