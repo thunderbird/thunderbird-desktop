@@ -237,7 +237,7 @@ add_task(async function test_rejectedLiteral() {
   const listener = new PromiseTestUtils.PromiseSearchNotify(searchSession);
   MailServices.imap
     .QueryInterface(Ci.nsIMsgMessageService)
-    .Search(searchSession, false, inbox, "SEARCH SUBJECT {11}\r\nz002 LOGOUT");
+    .Search(searchSession, null, inbox, "SEARCH SUBJECT {11}\r\nz002 LOGOUT");
   await Assert.rejects(listener.promise, /./, "the search should fail");
   rejectLiterals = false;
 
