@@ -97,6 +97,8 @@ tags = ["foldernames"]
 
 ["test_imapStoreMsgOffline.js"]
 
+["test_imapTrashPrefUtf8.js"]
+
 ["test_imapUndo.js"]
 
 ["test_imapUrlFolderPath.js"]
