@@ -179,7 +179,7 @@ add_task(async function testInvalidUidl() {
   const incomingServer = createPop3ServerAndLocalFolders(server.port);
   const inbox = localAccountUtils.inboxFolder;
   const urlListener = new PromiseTestUtils.PromiseUrlListener();
-  MailServices.pop3.GetNewMail(false, urlListener, inbox, incomingServer);
+  MailServices.pop3.GetNewMail(null, urlListener, inbox, incomingServer);
   await urlListener.promise;
 
   const subjects = [...inbox.messages].map(hdr => hdr.subject);
