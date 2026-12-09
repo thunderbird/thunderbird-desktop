@@ -14,6 +14,8 @@ run-if = [
   "os == 'mac'",
 ]
 
+["test_ProfileExporter.js"]
+
 ["test_SeamonkeyProfileImporter.js"]
 
 ["test_ThunderbirdProfileImporter.js"]
@@ -21,6 +23,8 @@ support-files = [
   "../../../../mail/components/addrbook/test/browser/data/import.mab",
   "../../../../mail/components/addrbook/test/browser/data/import.sql",
 ]
+
+["test_ZipArchive.js"]
 
 ["test_extractZip.js"]
 

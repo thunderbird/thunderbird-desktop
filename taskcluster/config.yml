@@ -20,6 +20,7 @@ treeherder:
         'Deb8-32': 'Packages for Debian 8 32-bits'
         'Deb10a64': 'Packages for Debian 10 for aarch64'
         'Deb12': 'Packages for Debian 12'
+        'Deb13': 'Packages for Debian 13'
         'Fetch': 'Fetch and store content'
         'Complete': 'Barrier tasks that resolve once all their dependencies have completed'
         'Ub18': 'Packages for Ubuntu 18.04'
@@ -311,6 +312,11 @@ workers:
             os: macosx
             worker-type: 'gecko-{alias}'
         t-osx-1500-m4:
+            provisioner: releng-hardware
+            implementation: generic-worker
+            os: macosx
+            worker-type: 'gecko-{alias}'
+        t-osx-1500-m-vms:
             provisioner: releng-hardware
             implementation: generic-worker
             os: macosx

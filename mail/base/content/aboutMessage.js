@@ -15,6 +15,10 @@
      HideMessageHeaderPane initFolderDBListener OnLoadMsgHeaderPane
      OnTagsChange OnUnloadMsgHeaderPane */
 
+// Ensure progress listeners are registered. This should be unnecessary once
+// message loading happens in a child process.
+ChromeUtils.importESModule("resource:///actors/MailMessageChild.sys.mjs");
+
 var { MailServices } = ChromeUtils.importESModule(
   "resource:///modules/MailServices.sys.mjs"
 );
@@ -34,6 +38,14 @@ ChromeUtils.defineESModuleGetters(this, {
   UIDensity: "resource:///modules/UIDensity.sys.mjs",
   UIFontSize: "resource:///modules/UIFontSize.sys.mjs",
 });
+
+// Should messages be loaded in a child-process browser?
+XPCOMUtils.defineLazyPreferenceGetter(
+  this,
+  "remoteReaderEnabled",
+  "mail.reader.remote",
+  false
+);
 
 const messengerBundle = Services.strings.createBundle(
   "chrome://messenger/locale/messenger.properties"
@@ -70,16 +82,39 @@ function ReloadMessage() {
   displayMessage(gMessageURI, gViewWrapper);
 }
 
+/**
+ * Sandbox the browser before loading a message into it. The sandbox flags
+ * are copied to the load when it starts, before the content policy gets to
+ * set them.
+ *
+ * @param {XULBrowserElement} browser
+ */
+function sandboxMessageBrowser(browser) {
+  // See nsMsgContentPolicy::SetDisableItemsOnMailNewsUrlDocshells().
+  const SANDBOX_ALL_FLAGS = 0xfffff;
+  const SANDBOXED_AUXILIARY_NAVIGATION = 0x2;
+  const SANDBOXED_ORIGIN = 0x10;
+  const SANDBOXED_TOPLEVEL_NAVIGATION_USER_ACTIVATION = 0x20000;
+  let sandboxFlags = SANDBOX_ALL_FLAGS;
+  sandboxFlags &= ~SANDBOXED_AUXILIARY_NAVIGATION;
+  sandboxFlags &= ~SANDBOXED_ORIGIN;
+  sandboxFlags &= ~SANDBOXED_TOPLEVEL_NAVIGATION_USER_ACTIVATION;
+  // Flags - contrary to sandbox csp values - *prevent* a given feature.
+  browser.browsingContext.sandboxFlags = sandboxFlags;
+}
+
 function MailSetCharacterSet() {
   ClearCurrentHeaders();
   const messageService = MailServices.messageServiceFromURI(gMessageURI);
   gMessage = messageService.messageURIToMsgHdr(gMessageURI);
+  const browser = getMessagePaneBrowser();
+  sandboxMessageBrowser(browser);
   messageService.loadMessage(
     gMessageURI,
-    getMessagePaneBrowser().docShell,
-    true,
-    null,
-    true
+    browser.docShell,
+    true /* interactive */,
+    null /* listener */,
+    true /* autodetectCharset */
   );
   autodetectCharset = true;
 }
@@ -107,7 +142,6 @@ window.addEventListener("DOMContentLoaded", event => {
   Services.obs.addObserver(msgObserver, "ipc:network:set-offline");
 
   const browser = getMessagePaneBrowser();
-
   if (parent == top) {
     // Standalone message display? Focus the message pane.
     browser.focus();
@@ -274,26 +308,13 @@ function displayMessage(uri, viewWrapper) {
   }
 
   const browser = getMessagePaneBrowser();
-  MailE10SUtils.changeRemoteness(browser, null);
   // If we're in a background tab, mark the docShell as inactive, so that the
   // message doesn't get marked as read by `autoMarkAsRead` or
   // `nsImapService::LoadMessage`.
   browser.docShellIsActive =
     Window.isInstance(window.tabOrWindow) || window.tabOrWindow?.selected;
-  browser.docShell.allowAuth = false;
-  browser.docShell.allowDNSPrefetch = false;
 
-  // See nsMsgContentPolicy::SetDisableItemsOnMailNewsUrlDocshells().
-  const SANDBOX_ALL_FLAGS = 0xfffff;
-  const SANDBOXED_AUXILIARY_NAVIGATION = 0x2;
-  const SANDBOXED_ORIGIN = 0x10;
-  const SANDBOXED_TOPLEVEL_NAVIGATION_USER_ACTIVATION = 0x20000;
-  let sandboxFlags = SANDBOX_ALL_FLAGS;
-  sandboxFlags &= ~SANDBOXED_AUXILIARY_NAVIGATION;
-  sandboxFlags &= ~SANDBOXED_ORIGIN;
-  sandboxFlags &= ~SANDBOXED_TOPLEVEL_NAVIGATION_USER_ACTIVATION;
-  // Flags - contrary to sandbox csp values - *prevent* a given feature.
-  browser.browsingContext.sandboxFlags = sandboxFlags;
+  sandboxMessageBrowser(browser);
 
   if (flags & Ci.nsMsgMessageFlags.Partial) {
     document.body.classList.add("partial-message");
@@ -314,8 +335,41 @@ function displayMessage(uri, viewWrapper) {
       }
     },
   };
+
   try {
-    messageService.loadMessage(uri, browser.docShell, true, urlListener, false);
+    const parsedURI = URL.parse(uri);
+    if (
+      remoteReaderEnabled &&
+      parsedURI &&
+      (parsedURI.protocol == "file:" || gMessage.storeToken)
+    ) {
+      const displayURL = new URL("mail-message://");
+      if (gMessage.folder) {
+        displayURL.searchParams.append("folder", gMessage.folder.URI);
+        displayURL.searchParams.append("key", gMessage.messageKey);
+      } else if (parsedURI.protocol == "file:") {
+        const { protocol, pathname } = parsedURI;
+        displayURL.searchParams.append("path", `${protocol}${pathname}`);
+      } else {
+        console.error(`Couldn't load ${uri}`);
+        return;
+      }
+      browser.loadURI(displayURL.URI, {
+        triggeringPrincipal:
+          Services.scriptSecurityManager.getSystemPrincipal(),
+      });
+    } else {
+      MailE10SUtils.changeRemoteness(browser, null);
+      browser.docShell.allowAuth = false;
+      browser.docShell.allowDNSPrefetch = false;
+      messageService.loadMessage(
+        uri,
+        browser.docShell,
+        true /* interactive */,
+        urlListener,
+        false /* autodetectCharset */
+      );
+    }
   } catch (ex) {
     if (ex.result != Cr.NS_ERROR_OFFLINE) {
       throw ex;

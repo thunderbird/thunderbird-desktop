@@ -18,8 +18,21 @@ ChromeUtils.defineESModuleGetters(this, {
   MailServices: "resource:///modules/MailServices.sys.mjs",
   MailUtils: "resource:///modules/MailUtils.sys.mjs",
   ProfileExporter: "resource:///modules/ProfileExporter.sys.mjs",
+  ZipArchive: "resource:///modules/ZipArchive.sys.mjs",
   cal: "resource:///modules/calendar/calUtils.sys.mjs",
 });
+
+// Before this long has passed and this much is done, the rate so far is too
+// unsteady to estimate the time left from.
+const TIME_LEFT_MIN_ELAPSED_MS = 5000;
+const TIME_LEFT_MIN_PROGRESS = 0.01;
+
+// The shortest time between two changes of the estimated time left, so that
+// it does not flicker.
+const TIME_LEFT_UPDATE_INTERVAL_MS = 2000;
+
+const MS_PER_MINUTE = 60 * 1000;
+const MINUTES_PER_HOUR = 60;
 
 /**
  * An object to represent a source profile to import from.
@@ -142,7 +155,7 @@ const Steps = {
  */
 class ImporterController {
   _logger = console.createInstance({
-    prefix: "mail.import",
+    logModule: "mail.import",
     maxLogLevel: "Warn",
     maxLogLevelPref: "mail.import.loglevel",
   });
@@ -208,9 +221,18 @@ class ImporterController {
    * @param {string} progressL10nId - Fluent ID to use for the progress
    *  description. Should have a |progressPercent| variable expecting the
    *  current progress like "50%".
+   * @param {string} [timeLeftL10nId] - Fluent ID to use instead once the time
+   *  left can be estimated. Should have |progressPercent|, a |minutesLeft|
+   *  number that is 0 for under a minute, and a |timeLeft| variable expecting
+   *  a duration like "5 minutes". Only suitable when progress moves at a
+   *  steady rate, such as when counted in bytes.
    */
-  showProgress(progressL10nId) {
+  showProgress(progressL10nId, timeLeftL10nId) {
     this._progressL10nId = progressL10nId;
+    this._timeLeftL10nId = timeLeftL10nId;
+    this._progressStart = null;
+    this._timeLeft = null;
+    this._timeLeftUpdated = 0;
     this.updateProgress(0);
     this._el.classList.add("progress");
     this._toggleBackButton(false);
@@ -224,13 +246,60 @@ class ImporterController {
    */
   updateProgress(value) {
     this._el.querySelector(".progressPaneProgressBar").value = value;
+    const progressPercent = ImporterController.percentFormatter.format(value);
+    const timeLeft = this._timeLeftL10nId && this._estimateTimeLeft(value);
     document.l10n.setAttributes(
       this._el.querySelector(".progressPaneDesc"),
-      this._progressL10nId,
-      {
-        progressPercent: ImporterController.percentFormatter.format(value),
-      }
+      timeLeft ? this._timeLeftL10nId : this._progressL10nId,
+      { progressPercent, ...timeLeft }
     );
+  }
+
+  /**
+   * Estimate the time left from the average rate since the first progress
+   * report, rounded to whole minutes. Time spent before it, such as listing
+   * the files to export, says nothing about how fast the rest will go.
+   *
+   * @param {number} value - A number between 0 and 1 to represent the progress.
+   * @returns {?{minutesLeft: number, timeLeft: string}} The minutes left, 0
+   *  for under a minute, and the time left formatted like "1 hour, 5
+   *  minutes"; or null if it is too early to tell.
+   */
+  _estimateTimeLeft(value) {
+    const now = Date.now();
+    if (!this._progressStart) {
+      if (value > 0) {
+        this._progressStart = { time: now, value };
+      }
+      return null;
+    }
+    const elapsed = now - this._progressStart.time;
+    const progressed = value - this._progressStart.value;
+    if (
+      value >= 1 ||
+      progressed < TIME_LEFT_MIN_PROGRESS ||
+      elapsed < TIME_LEFT_MIN_ELAPSED_MS
+    ) {
+      return null;
+    }
+    if (
+      this._timeLeft &&
+      now - this._timeLeftUpdated < TIME_LEFT_UPDATE_INTERVAL_MS
+    ) {
+      return this._timeLeft;
+    }
+    const msLeft = (elapsed * (1 - value)) / progressed;
+    const minutesLeft =
+      msLeft < MS_PER_MINUTE ? 0 : Math.round(msLeft / MS_PER_MINUTE);
+    this._timeLeft = {
+      minutesLeft,
+      timeLeft: ImporterController.durationFormatter.format({
+        hours: Math.floor(minutesLeft / MINUTES_PER_HOUR),
+        minutes: minutesLeft % MINUTES_PER_HOUR,
+      }),
+    };
+    this._timeLeftUpdated = now;
+    return this._timeLeft;
   }
 
   /**
@@ -297,6 +366,11 @@ ChromeUtils.defineLazyGetter(
     new Intl.NumberFormat(undefined, {
       style: "percent",
     })
+);
+ChromeUtils.defineLazyGetter(
+  ImporterController,
+  "durationFormatter",
+  () => new Intl.DurationFormat(undefined, { style: "long" })
 );
 ChromeUtils.defineLazyGetter(
   ImporterController,
@@ -489,7 +563,7 @@ class ProfileImporterController extends ImporterController {
     const [filePickerTitleDir, filePickerTitleZip] =
       await document.l10n.formatValues([
         "profile-file-picker-directory",
-        "profile-file-picker-archive-title",
+        "profile-file-picker-archive-dialog-title",
       ]);
     if (type == "zip") {
       filePicker.init(
@@ -511,11 +585,6 @@ class ProfileImporterController extends ImporterController {
     }
     const selectedFile = filePicker.file;
     if (!selectedFile.isDirectory()) {
-      if (selectedFile.fileSize > 2147483647) {
-        // nsIZipReader only supports zip file less than 2GB.
-        this.showError("error-message-zip-file-too-big2");
-        return;
-      }
       this._importingFromZip = true;
     }
     this._showItems({ dir: selectedFile });
@@ -551,7 +620,17 @@ class ProfileImporterController extends ImporterController {
         this._sourceProfile.name;
     }
 
-    if (this._importer.validateSource(this._sourceProfile.dir)) {
+    let valid;
+    try {
+      valid = await this._importer.validateSource(this._sourceProfile.dir);
+    } catch (e) {
+      if (e.name == ZipArchive.TRUNCATED_ERROR) {
+        this.showError("error-message-zip-file-truncated");
+        return;
+      }
+      throw e;
+    }
+    if (valid) {
       this._setItemsChecked(this._importer.SUPPORTED_ITEMS);
     } else {
       this._setItemsChecked({});
@@ -1544,6 +1623,12 @@ class CalendarImporterController extends ImporterController {
 class ExportController extends ImporterController {
   constructor() {
     super("tabPane-export", "");
+    // The export runs in a worker that outlives this page, so closing the tab
+    // or the window would leave it running, with nowhere to report to.
+    window.addEventListener("pagehide", () => {
+      this._pageHidden = true;
+      this._abortController?.abort();
+    });
   }
 
   back() {
@@ -1575,17 +1660,44 @@ class ExportController extends ImporterController {
     }
 
     const exporter = new ProfileExporter();
-    this.showProgress("progress-pane-exporting2");
+    this._abortController = new AbortController();
+    this._el.querySelector(".progressCancel").disabled = false;
+    this.showProgress(
+      "progress-pane-exporting2",
+      "progress-pane-exporting-time-left"
+    );
     exporter.onProgress = (current, total) => {
       this.updateProgress(current / total);
     };
     try {
-      await exporter.startExport(filePicker.file);
+      await exporter.startExport(filePicker.file, {
+        signal: this._abortController.signal,
+      });
       this.finish();
     } catch (e) {
+      if (e.name == "AbortError") {
+        // Cancelled with the button, by closing the page, or by quitting.
+        // Only the button leaves a page to go back to.
+        if (this._abortController.signal.aborted && !this._pageHidden) {
+          this._inProgress = false;
+          this.reset();
+        }
+        return;
+      }
       this.showError("error-export-failed");
       throw e;
+    } finally {
+      this._abortController = null;
     }
+  }
+
+  /**
+   * Stop the export in progress. The partial backup is removed, and the pane
+   * goes back to where it was before exporting.
+   */
+  cancel() {
+    this._el.querySelector(".progressCancel").disabled = true;
+    this._abortController?.abort();
   }
 
   openProfileFolder() {

@@ -2060,6 +2060,33 @@ void nsMsgLocalMailFolder::CopyPropertiesToMsgHdr(nsIMsgDBHdr* destHdr,
 
 void nsMsgLocalMailFolder::CopyHdrPropertiesWithSkipList(
     nsIMsgDBHdr* destHdr, nsIMsgDBHdr* srcHdr, const nsCString& skipList) {
+#ifdef MOZ_PANORAMA
+  if (mail_panorama_enabled_AtStartup()) {
+    // Mork databases consider all of these things to be properties, so they're
+    // enumerated below. But Panorama doesn't, so we have to copy each one over.
+    PRTime date;
+    srcHdr->GetDate(&date);
+    destHdr->SetDate(date);
+    nsAutoCString messageId;
+    srcHdr->GetMessageId(messageId);
+    destHdr->SetMessageId(messageId);
+    nsAutoCString ccList;
+    srcHdr->GetCcList(ccList);
+    destHdr->SetCcList(ccList);
+    nsAutoCString bccList;
+    srcHdr->GetBccList(bccList);
+    destHdr->SetBccList(bccList);
+    nsAutoCString author;
+    srcHdr->GetAuthor(author);
+    destHdr->SetAuthor(author);
+    nsAutoCString subject;
+    srcHdr->GetSubject(subject);
+    destHdr->SetSubject(subject);
+    nsAutoCString recipients;
+    srcHdr->GetRecipients(recipients);
+    destHdr->SetRecipients(recipients);
+  }
+#endif
   nsTArray<nsCString> properties;
   nsresult rv = srcHdr->GetProperties(properties);
   NS_ENSURE_SUCCESS_VOID(rv);
@@ -2222,6 +2249,19 @@ nsMsgLocalMailFolder::EndCopy(bool aCopySucceeded) {
       // after OnCopyCompleted.
       mCopyState->m_newHdr = newHdr;
       if (NS_SUCCEEDED(result) && newHdr) {
+        // The parsed X-Account-Key header may have been written by the
+        // sender. Only keep an account key recorded on a local source message.
+        nsCString accountKey;
+        if (mCopyState->m_message) {
+          nsCOMPtr<nsIMsgFolder> srcFolder;
+          mCopyState->m_message->GetFolder(getter_AddRefs(srcFolder));
+          nsCOMPtr<nsIMsgLocalMailFolder> srcLocalFolder =
+              do_QueryInterface(srcFolder);
+          if (srcLocalFolder) {
+            mCopyState->m_message->GetAccountKey(accountKey);
+          }
+        }
+        newHdr->SetAccountKey(accountKey);
         // Copy message metadata.
         uint32_t newFlags;
         newHdr->GetFlags(&newFlags);

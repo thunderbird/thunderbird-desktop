@@ -18,7 +18,8 @@ The folder pane contains a tree of folders, which can be displayed in various di
   unless the user has reordered them.
 - **Unified Folders** - Folders grouped by folder type. First the inboxes from all accounts, then
   the drafts, sent, trash, etc.. Any folders without a special type are listed last. Each folder
-  type also has a "unified" folder which displays all the mail from folders of that type.
+  type that has at least one folder also has a "unified" folder which displays all the mail from
+  folders of that type.
 - **Unread Folders** - Folders with unread mail in them, grouped by account or as a flat list.
 - **Favourite Folders** - Folders with the `Favorite` flag, grouped by account or as a flat list.
 - **Recent Folders** - A flat list of recently open folders.
@@ -87,8 +88,10 @@ Sender permissions use the `image` permission type and synthetic principals
 whose URIs start with `chrome://messenger/content/email=`. Domain entries append
 `@` and the lowercase ASCII/ACE domain to this prefix. Full-address entries use
 the same domain normalization and preserve the local part, including literal
-asterisks. Profile migration normalizes existing entries. Block wins when
-equivalent entries conflict, and the winning entry retains its expiration.
+asterisks. `#` and `?` in the address are percent-encoded so the URL parser
+cannot truncate it at a fragment or query. Profile migration normalizes
+existing entries. Block wins when equivalent entries conflict, and the winning
+entry retains its expiration.
 
 `nsMsgContentPolicy::GetRemoteContentPermissionForSender` first checks the full
 sender address, then the sender's domain and its parents, stopping at the base

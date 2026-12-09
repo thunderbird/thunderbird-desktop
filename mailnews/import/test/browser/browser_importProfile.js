@@ -310,7 +310,7 @@ add_task(async function testProfileImport() {
   );
 });
 
-add_task(async function testImportLargeZIP() {
+add_task(async function testLargeZIPIsNotRejectedForSize() {
   const profileDir = await IOUtils.createUniqueDirectory(
     PathUtils.tempDir,
     "profile-tmp"
@@ -321,8 +321,10 @@ add_task(async function testImportLargeZIP() {
       recursive: true,
     });
   });
-  // Create a sparse file just over 2 GB. The importer rejects files based on
-  // fileSize metadata, so we don't need to actually write 2 GB of bytes.
+  // Create a sparse file just over 2 GB. The importer used to refuse any file
+  // this size before looking at it. It should now be read like any other, and
+  // since it is all zeros, be reported as not a valid profile rather than as
+  // too big. Being sparse, it does not cost 2 GB of disk.
   const zipNsFile = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
   zipNsFile.initWithPath(profileZip);
   const fos = Cc["@mozilla.org/network/file-output-stream;1"].createInstance(
@@ -393,13 +395,25 @@ add_task(async function testImportLargeZIP() {
     .scrollIntoView({ block: "end", behavior: "instant" });
   importDocument.getElementById("profileNextButton").click();
 
-  const notificationBox = importDocument.getElementById("errorNotifications");
+  const itemsStep = importDocument.getElementById("app-items");
   await BrowserTestUtils.waitForMutationCondition(
-    notificationBox,
+    itemsStep,
     {
-      childList: true,
+      attributes: true,
     },
-    () => notificationBox.childElementCount > 0
+    () => BrowserTestUtils.isVisible(itemsStep)
+  );
+  checkVisiblePane(importDocument, "tabPane-app", "app-items");
+  Assert.ok(
+    BrowserTestUtils.isVisible(
+      importDocument.getElementById("appSourceInvalid")
+    ),
+    "A file over 2 GB should be examined, and found not to be a valid profile"
+  );
+  Assert.equal(
+    importDocument.getElementById("errorNotifications").childElementCount,
+    0,
+    "No error should be shown for the size of the file"
   );
 
   document.getElementById("tabmail").closeTab(tab);
@@ -495,6 +509,78 @@ add_task(async function testImportModules() {
 
     checkVisiblePane(importDocument, "tabPane-start", "start-sources");
   }
+
+  document.getElementById("tabmail").closeTab(tab);
+});
+
+add_task(async function testTruncatedZIPIsRefused() {
+  const { writeTruncatedZip } = ChromeUtils.importESModule(
+    "resource://testing-common/TruncatedZip.sys.mjs"
+  );
+  const profileDir = await IOUtils.createUniqueDirectory(
+    PathUtils.tempDir,
+    "profile-tmp"
+  );
+  registerCleanupFunction(async () => {
+    await IOUtils.remove(profileDir, {
+      recursive: true,
+    });
+  });
+  // Older versions of Thunderbird saved backups over 4 GB without ZIP64, so
+  // most of their entries point at the wrong data. Such a file should be
+  // refused with an explanation, before anything is imported from it.
+  const profileZip = PathUtils.join(profileDir, "profile.zip");
+  await writeTruncatedZip(profileZip, "prefs.js");
+  MockFilePicker.setFiles([await IOUtils.getFile(profileZip)]);
+
+  const tab = await new Promise(resolve => {
+    const newTab = window.openTab("contentTab", {
+      url: "about:import",
+      onLoad() {
+        resolve(newTab);
+      },
+    });
+  });
+  const importDocument = tab.browser.contentDocument;
+
+  importDocument
+    .querySelector("#tabPane-start .continue")
+    .scrollIntoView({ block: "end", behavior: "instant" });
+  importDocument.querySelector("#tabPane-start .continue").click();
+  const appPane = importDocument.getElementById("tabPane-app");
+  await BrowserTestUtils.waitForMutationCondition(
+    appPane,
+    {
+      attributes: true,
+    },
+    () => BrowserTestUtils.isVisible(appPane)
+  );
+  importDocument
+    .getElementById("appFilePickerZip")
+    .scrollIntoView({ block: "end", behavior: "instant" });
+  importDocument.getElementById("appFilePickerZip").click();
+  importDocument
+    .getElementById("profileNextButton")
+    .scrollIntoView({ block: "end", behavior: "instant" });
+  importDocument.getElementById("profileNextButton").click();
+
+  const notificationBox = importDocument.getElementById("errorNotifications");
+  await BrowserTestUtils.waitForMutationCondition(
+    notificationBox,
+    {
+      childList: true,
+    },
+    () => notificationBox.childElementCount > 0
+  );
+  Assert.equal(
+    notificationBox.querySelector("notification-message").messageL10nId,
+    "error-message-zip-file-truncated",
+    "The file should be refused as damaged"
+  );
+  Assert.ok(
+    BrowserTestUtils.isHidden(importDocument.getElementById("app-items")),
+    "Nothing should be offered for import"
+  );
 
   document.getElementById("tabmail").closeTab(tab);
 });

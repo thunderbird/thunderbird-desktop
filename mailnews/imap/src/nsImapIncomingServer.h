@@ -103,7 +103,7 @@ class nsImapIncomingServer : public nsMsgIncomingServer,
    * that of m_urlQueue. So requests with no consumer should have a nullptr
    * entry here.
    */
-  nsTArray<nsISupports*> m_urlConsumers;
+  nsTArray<nsCOMPtr<nsISupports>> m_urlConsumers;
 
   nsCOMPtr<nsIStringBundle> m_stringBundle;
   nsCOMArray<nsIMsgFolder>
@@ -134,6 +134,7 @@ class nsImapIncomingServer : public nsMsgIncomingServer,
 
   // Utility function to obtain the imap (short) path for a folder.
   static nsresult PathFromFolder(nsIMsgFolder* folder, nsACString& shortPath);
+  nsresult UpdateTrashFolderFlag();
 };
 
 #endif  // COMM_MAILNEWS_IMAP_SRC_NSIMAPINCOMINGSERVER_H_

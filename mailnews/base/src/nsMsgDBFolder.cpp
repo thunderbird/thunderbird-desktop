@@ -2702,12 +2702,12 @@ NS_IMETHODIMP nsMsgDBFolder::InitWithFolderId(uint64_t folderId) {
   NS_ENSURE_SUCCESS(rv, rv);
   mURI.Append(Substring(path, path.FindChar('/')));
 
-  nsCOMPtr<nsIURI> uri;
-  MOZ_TRY(NS_NewURI(getter_AddRefs(uri), mURI));
-  nsAutoCString scheme;
-  uri->GetScheme(scheme);
-  MOZ_TRY(NS_MutateURI(uri).SetScheme(scheme + "-message"_ns).Finalize(uri));
-  uri->GetSpec(mBaseMessageURI);
+  // Ideally, this would be done by converting mURI to an nsIURI, then mutating
+  // the scheme. But that normalises the hostname, and we haven't done that in
+  // the past, so things would break.
+  int32_t colon = mURI.FindChar(':');
+  mBaseMessageURI.Assign(mURI);
+  mBaseMessageURI.Replace(colon, 0, "-message");
 
   mHaveParsedURI = true;
   mInitializedFromCache = true;
@@ -4224,6 +4224,27 @@ NS_IMETHODIMP nsMsgDBFolder::IsSpecialFolder(uint32_t aFlags,
     // and not a SENT folder
     *aIsSpecial = !((aFlags & nsMsgFolderFlags::SentMail) &&
                     (mFlags & nsMsgFolderFlags::Inbox));
+  }
+  return NS_OK;
+}
+
+NS_IMETHODIMP nsMsgDBFolder::GetNearestFlags(uint32_t flags,
+                                             uint32_t* nearestFlags) {
+  NS_ENSURE_ARG_POINTER(nearestFlags);
+  *nearestFlags = 0;
+  nsCOMPtr<nsIMsgFolder> folder = static_cast<nsIMsgFolder*>(this);
+  while (folder) {
+    uint32_t folderFlags = 0;
+    nsresult rv = folder->GetFlags(&folderFlags);
+    NS_ENSURE_SUCCESS(rv, rv);
+    if (folderFlags & flags) {
+      *nearestFlags = folderFlags & flags;
+      return NS_OK;
+    }
+    nsCOMPtr<nsIMsgFolder> parent;
+    rv = folder->GetParent(getter_AddRefs(parent));
+    NS_ENSURE_SUCCESS(rv, rv);
+    folder = parent.forget();
   }
   return NS_OK;
 }

@@ -4,6 +4,8 @@
 
 ["test_autosync_date_constraints.js"]
 
+["test_autosync_keepsDatabase.js"]
+
 ["test_autosync_stops.js"]
 environment = [
   "MOZ_LOG=IMAPAutoSync:4",
@@ -47,9 +49,15 @@ tags = ["foldernames"]
 
 ["test_gmailOfflineMsgStore.js"]
 
+["test_gmailStoreArgFormat.js"]
+
 ["test_ignoreSubscription.js"]
 
+["test_imapAccountKeyHeader.js"]
+
 ["test_imapAlertRepeated.js"]
+
+["test_imapAttachmentDeleteFailure.js"]
 
 ["test_imapAttachmentSaves.js"]
 
@@ -252,6 +260,8 @@ tags = ["compact"]
 ["test_subscribeWithSubfolder.js"]
 
 ["test_syncChanges.js"]
+
+["test_trashSpecialUse.js"]
 
 ["test_trustSpamAssassin.js"]
 

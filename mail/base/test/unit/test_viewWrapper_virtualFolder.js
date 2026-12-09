@@ -22,6 +22,9 @@ initViewWrapperTestUtils({ mode: "local" });
 var { MessageGenerator, SyntheticMessageSet } = ChromeUtils.importESModule(
   "resource://testing-common/mailnews/MessageGenerator.sys.mjs"
 );
+var { TestUtils } = ChromeUtils.importESModule(
+  "resource://testing-common/TestUtils.sys.mjs"
+);
 
 // -- single-folder backed virtual folder
 
@@ -544,6 +547,7 @@ add_task(
     // everything is unread to start with!
     await view_open(viewWrapper, virtFolder);
     await view_set_mail_view(viewWrapper, MailViewConstants.kViewItemUnread);
+    await wait_for_search_done(viewWrapper);
     verify_messages_in_view([fooOne, fooTwo], viewWrapper);
 
     // add some more things (unread!), make sure they appear.
@@ -568,139 +572,6 @@ add_task(
   }
 );
 
-/**
- * Being told about a new header that is already listed in the view must not
- * add it a second time.
- */
-add_task(async function test_virtual_folder_new_header_already_listed() {
-  const viewWrapper = make_view_wrapper();
-
-  const [folders, fooOne] = await messageInjection.makeFoldersWithSets(2, [
-    { subject: "foo 1" },
-    {},
-  ]);
-  const virtFolder = messageInjection.makeVirtualFolder(folders, {
-    subject: "foo",
-  });
-  await view_open(viewWrapper, virtFolder);
-  viewWrapper.showUnthreaded = true;
-  verify_messages_in_view([fooOne], viewWrapper);
-
-  const changeListener = viewWrapper.dbView.QueryInterface(
-    Ci.nsIDBChangeListener
-  );
-  for (const msgHdr of fooOne.msgHdrs()) {
-    changeListener.onHdrAdded(msgHdr, 0xffffffff, 0, null);
-  }
-  verify_messages_in_view([fooOne], viewWrapper);
-  Assert.equal(
-    viewWrapper.dbView.QueryInterface(Ci.nsITreeView).rowCount,
-    fooOne.synMessages.length,
-    "a listed message should not be added again"
-  );
-  virtFolder.parent.propagateDelete(virtFolder, true);
-});
-
-/**
- * Being told about a new header that is already in a collapsed thread must not
- * add it to the thread a second time.
- */
-add_task(async function test_virtual_folder_new_header_in_collapsed_thread() {
-  const viewWrapper = make_view_wrapper();
-  const count = 5;
-  const setThreadOne = new SyntheticMessageSet(
-    gMessageScenarioFactory.directReply(count)
-  );
-  const setThreadTwo = new SyntheticMessageSet(
-    gMessageScenarioFactory.directReply(count)
-  );
-  const folderOne = await messageInjection.makeEmptyFolder();
-  const folderTwo = await messageInjection.makeEmptyFolder();
-  await messageInjection.addSetsToFolders(
-    [folderOne, folderTwo],
-    [setThreadOne, setThreadTwo]
-  );
-  const virtFolder = messageInjection.makeVirtualFolder(
-    [folderOne, folderTwo],
-    {}
-  );
-  await view_open(viewWrapper, virtFolder);
-  viewWrapper.showThreaded = true;
-  const treeView = () => viewWrapper.dbView.QueryInterface(Ci.nsITreeView);
-  Assert.equal(treeView().rowCount, 2, "both threads should be collapsed");
-
-  const changeListener = viewWrapper.dbView.QueryInterface(
-    Ci.nsIDBChangeListener
-  );
-  for (const msgHdr of [...setThreadOne.msgHdrs(), ...setThreadTwo.msgHdrs()]) {
-    changeListener.onHdrAdded(msgHdr, 0xffffffff, 0, null);
-  }
-  Assert.equal(treeView().rowCount, 2, "no thread should be added");
-
-  for (let index = 0; index < 2; index++) {
-    Assert.equal(
-      viewWrapper.dbView.getThreadContainingIndex(index).numChildren,
-      count,
-      "each message should be in its thread only once"
-    );
-  }
-  virtFolder.parent.propagateDelete(virtFolder, true);
-});
-
-/**
- * Being told about a new header that is already in a collapsed group must not
- * add it to the group a second time.
- */
-add_task(async function test_virtual_folder_new_header_in_collapsed_group() {
-  const viewWrapper = make_view_wrapper();
-  const setOne = new SyntheticMessageSet(
-    new MessageGenerator().makeMessages({ count: 5, age: { days: 2 } })
-  );
-  const setTwo = new SyntheticMessageSet(
-    new MessageGenerator().makeMessages({ count: 5, age: { days: 30 } })
-  );
-  const folderOne = await messageInjection.makeEmptyFolder();
-  const folderTwo = await messageInjection.makeEmptyFolder();
-  await messageInjection.addSetsToFolders(
-    [folderOne, folderTwo],
-    [setOne, setTwo]
-  );
-  const virtFolder = messageInjection.makeVirtualFolder(
-    [folderOne, folderTwo],
-    {}
-  );
-  await view_open(viewWrapper, virtFolder);
-  viewWrapper.beginViewUpdate();
-  viewWrapper.showGroupedBySort = true;
-  viewWrapper.sort("dateCol", Ci.nsMsgViewSortOrder.ascending);
-  viewWrapper.endViewUpdate();
-  const dbView = viewWrapper.dbView;
-  Assert.equal(
-    dbView.QueryInterface(Ci.nsITreeView).rowCount,
-    2,
-    "both groups should be collapsed"
-  );
-  const groupSizes = [0, 1].map(
-    index => dbView.getThreadContainingIndex(index).numChildren
-  );
-
-  const changeListener = dbView.QueryInterface(Ci.nsIDBChangeListener);
-  for (const msgHdr of [...setOne.msgHdrs(), ...setTwo.msgHdrs()]) {
-    changeListener.onHdrAdded(msgHdr, 0xffffffff, 0, null);
-  }
-  Assert.equal(
-    dbView.QueryInterface(Ci.nsITreeView).rowCount,
-    2,
-    "no group should be added"
-  );
-  Assert.deepEqual(
-    [0, 1].map(index => dbView.getThreadContainingIndex(index).numChildren),
-    groupSizes,
-    "each message should be in its group only once"
-  );
-  virtFolder.parent.propagateDelete(virtFolder, true);
-});
-
 // -- mail views
 
 add_task(
@@ -721,6 +592,7 @@ add_task(
     // everything is unread to start with!
     await view_open(viewWrapper, virtFolder);
     await view_set_mail_view(viewWrapper, MailViewConstants.kViewItemUnread);
+    await wait_for_search_done(viewWrapper);
     verify_messages_in_view([fooOne, fooTwo], viewWrapper);
 
     // add some more things (unread!), make sure they appear.
@@ -1063,4 +935,163 @@ add_task(async function test_virtual_folder_threading_persistence() {
     Ci.nsMsgViewFlagsType.kGroupBySort,
     "View group-by-sort bit should be set."
   );
+});
+
+// -- narrowing a virtual folder with quick filter or mail view terms
+
+/**
+ * Wait for the search of a view wrapper to complete. The wrapper may report
+ * all messages as loaded before its db view has processed the end of the
+ * search, which is when the db view updates the virtual folder.
+ *
+ * @param {DBViewWrapper} viewWrapper - The view wrapper.
+ */
+async function wait_for_search_done(viewWrapper) {
+  await TestUtils.waitForCondition(
+    () => !viewWrapper.searching,
+    "search should complete"
+  );
+}
+
+/**
+ * Set the quick filter terms of a view wrapper and wait for the resulting
+ * search to complete.
+ *
+ * @param {DBViewWrapper} viewWrapper - The view wrapper.
+ * @param {?nsIMsgSearchTerm[]} terms - The terms, or null to clear them.
+ */
+async function view_set_user_terms(viewWrapper, terms) {
+  viewWrapper.listener.pendingLoad = true;
+  viewWrapper.search.userTerms = terms;
+  await gMockViewWrapperListener.promise;
+  gMockViewWrapperListener.resetPromise();
+  await wait_for_search_done(viewWrapper);
+}
+
+/**
+ * Create a search term matching messages with a word in their subject.
+ *
+ * @param {string} word - The word.
+ * @returns {nsIMsgSearchTerm} A term that matches a subject containing `word`.
+ */
+function make_subject_term(word) {
+  const term = Cc["@mozilla.org/messenger/searchSession;1"]
+    .createInstance(Ci.nsIMsgSearchSession)
+    .createTerm();
+  const value = term.value;
+  value.str = word;
+  term.value = value;
+  term.attrib = Ci.nsMsgSearchAttrib.Subject;
+  term.op = Ci.nsMsgSearchOp.Contains;
+  term.booleanAnd = true;
+  return term;
+}
+
+/**
+ * Check that narrowing down a virtual folder with quick filter or mail view
+ * terms neither changes the message counts of the virtual folder nor the hits
+ * cached for it, while real changes still update the counts.
+ *
+ * @param {integer} folderCount - The number of folders the virtual folder
+ *   searches.
+ */
+async function subtest_narrowing_keeps_virtual_folder_state(folderCount) {
+  const viewWrapper = make_view_wrapper();
+
+  const folders = [];
+  const fooBarSets = [];
+  const fooSets = [];
+  for (let i = 0; i < folderCount; i++) {
+    const [[folder], fooBarSet, fooSet] =
+      await messageInjection.makeFoldersWithSets(1, [
+        { subject: "foo bar" },
+        { subject: "foo" },
+        {},
+      ]);
+    folders.push(folder);
+    fooBarSets.push(fooBarSet);
+    fooSets.push(fooSet);
+  }
+  const allSets = [...fooBarSets, ...fooSets];
+  const total = allSets.reduce((sum, set) => sum + set.synMessages.length, 0);
+
+  const virtFolder = messageInjection.makeVirtualFolder(folders, {
+    subject: "foo",
+  });
+  await view_open(viewWrapper, virtFolder);
+  await wait_for_search_done(viewWrapper);
+  verify_messages_in_view(allSets, viewWrapper);
+
+  const checkFolderState = (expectedUnread, when) => {
+    Assert.equal(
+      virtFolder.getTotalMessages(false),
+      total,
+      `total count should match the saved search ${when}`
+    );
+    Assert.equal(
+      virtFolder.getNumUnread(false),
+      expectedUnread,
+      `unread count should match the saved search ${when}`
+    );
+    for (const [i, folder] of folders.entries()) {
+      const cachedHits = [...folder.msgDatabase.getCachedHits(virtFolder.URI)];
+      Assert.equal(
+        cachedHits.length,
+        fooBarSets[i].synMessages.length + fooSets[i].synMessages.length,
+        `hits cached for folder ${i} should match the saved search ${when}`
+      );
+    }
+  };
+  checkFolderState(total, "after opening");
+
+  await view_set_user_terms(viewWrapper, [make_subject_term("bar")]);
+  verify_messages_in_view(fooBarSets, viewWrapper);
+  checkFolderState(total, "with a quick filter applied");
+
+  fooBarSets[0].setRead(true, fooBarSets[0].getMsgHdr(0));
+  // The virtual folder's totals are refreshed asynchronously.
+  await TestUtils.waitForTick();
+  checkFolderState(total - 1, "after marking a filtered message as read");
+
+  await view_set_user_terms(viewWrapper, null);
+  verify_messages_in_view(allSets, viewWrapper);
+  checkFolderState(total - 1, "after clearing the quick filter");
+
+  await view_set_mail_view(viewWrapper, MailViewConstants.kViewItemUnread);
+  await wait_for_search_done(viewWrapper);
+  Assert.equal(
+    viewWrapper.dbView.numMsgsInView,
+    total - 1,
+    "unread mail view should hide the read message"
+  );
+  checkFolderState(total - 1, "with the unread mail view applied");
+
+  await view_set_mail_view(viewWrapper, MailViewConstants.kViewItemAll);
+  await wait_for_search_done(viewWrapper);
+  verify_messages_in_view(allSets, viewWrapper);
+  checkFolderState(total - 1, "after resetting the mail view");
+
+  // The search session searches the first folder before refresh() returns, and
+  // completes the search later. Applying a quick filter interrupts the search.
+  viewWrapper.refresh();
+  Assert.ok(
+    viewWrapper.searching,
+    "the unfiltered search should not be complete yet"
+  );
+  await view_set_user_terms(viewWrapper, [make_subject_term("bar")]);
+  verify_messages_in_view(fooBarSets, viewWrapper);
+  checkFolderState(
+    total - 1,
+    "after a quick filter interrupted the unfiltered search"
+  );
+
+  virtFolder.parent.propagateDelete(virtFolder, true);
+}
+
+add_task(async function test_virtual_folder_single_narrowing_keeps_state() {
+  await subtest_narrowing_keeps_virtual_folder_state(1);
+});
+
+add_task(async function test_virtual_folder_multi_narrowing_keeps_state() {
+  await subtest_narrowing_keeps_virtual_folder_state(2);
 });

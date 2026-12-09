@@ -221,3 +221,192 @@ add_task(async function testMajorUpdateToDeclinedWithoutResponse() {
     });
   }
 });
+
+let calendarIdentities;
+
+/**
+ * Sets the calendar's email identity to one that is not on the guest list of
+ * the test invitations, so accepting them shows the identity prompt.
+ *
+ * @returns {{uninvitedIdentity: nsIMsgIdentity}} An identity that is not on
+ *   the guest list either, to pick in the prompt.
+ */
+function setUpCalendarIdentities() {
+  if (calendarIdentities) {
+    return calendarIdentities;
+  }
+  const otherAccount = MailServices.accounts.createAccount();
+  otherAccount.incomingServer = MailServices.accounts.createIncomingServer(
+    "calendar",
+    "example.com",
+    "imap"
+  );
+  const calendarIdentity = MailServices.accounts.createIdentity();
+  calendarIdentity.email = "calendar@example.com";
+  otherAccount.addIdentity(calendarIdentity);
+  const uninvitedIdentity = MailServices.accounts.createIdentity();
+  uninvitedIdentity.email = "uninvited@example.com";
+  otherAccount.addIdentity(uninvitedIdentity);
+  calendar.setProperty("imip.identity.key", calendarIdentity.key);
+
+  registerCleanupFunction(() => {
+    calendar.deleteProperty("imip.identity.key");
+    MailServices.accounts.removeAccount(otherAccount, true);
+  });
+
+  calendarIdentities = { uninvitedIdentity };
+  return calendarIdentities;
+}
+
+/**
+ * Waits for the identity prompt and responds as the given identity.
+ *
+ * @param {nsIMsgIdentity} pickedIdentity
+ * @returns {Promise}
+ */
+function promiseIdentityPrompt(pickedIdentity) {
+  return BrowserTestUtils.promiseAlertDialog(
+    null,
+    "chrome://calendar/content/calendar-itip-identity-dialog.xhtml",
+    {
+      async callback(win) {
+        const menulist = win.document.getElementById("identity-menu");
+        for (let i = 0; i < menulist.itemCount; i++) {
+          if (menulist.getItemAtIndex(i).value == pickedIdentity.fullAddress) {
+            menulist.selectedIndex = i;
+          }
+        }
+        win.document.querySelector("dialog").getButton("accept").click();
+      },
+    }
+  );
+}
+
+/**
+ * Tests that a major update keeps using the attendee picked in the identity
+ * prompt when the calendar's email identity is not on the guest list.
+ */
+add_task(async function testMajorUpdateKeepsPromptedIdentity() {
+  setUpCalendarIdentities();
+
+  for (const partStat of ["ACCEPTED", "DECLINED"]) {
+    transport.reset();
+    const dialogPromise = promiseIdentityPrompt(identity);
+    const invite = new FileUtils.File(getTestFilePath("data/single-event.eml"));
+    const win = await openImipMessage(invite);
+    await clickAction(win, "imipAcceptButton");
+    await dialogPromise;
+
+    const event = (await CalendarTestUtils.monthView.waitForItemAt(window, 3, 4, 1)).item;
+    compareProperties(event.getAttendeeById(`mailto:${identity.email}`), {
+      commonName: "Receiver",
+      userType: "INDIVIDUAL",
+      rsvp: "TRUE",
+      participationStatus: "ACCEPTED",
+    });
+
+    await BrowserTestUtils.closeWindow(win);
+    await doMajorUpdateTest({
+      transport,
+      identity,
+      calendar,
+      partStat,
+      invitedAttendeeId: `mailto:${identity.email}`,
+    });
+  }
+});
+
+/**
+ * Tests that a major update keeps the attendee picked in the identity prompt
+ * when neither it nor the calendar's email identity is on the guest list.
+ */
+add_task(async function testMajorUpdateKeepsUninvitedPromptedIdentity() {
+  const { uninvitedIdentity } = setUpCalendarIdentities();
+  const id = `mailto:${uninvitedIdentity.email}`;
+
+  transport.reset();
+  const dialogPromise = promiseIdentityPrompt(uninvitedIdentity);
+  const invite = new FileUtils.File(getTestFilePath("data/single-event.eml"));
+  const win = await openImipMessage(invite);
+  await clickAction(win, "imipAcceptButton");
+  await dialogPromise;
+  await BrowserTestUtils.closeWindow(win);
+
+  let event = (await CalendarTestUtils.monthView.waitForItemAt(window, 3, 4, 1)).item.parentItem;
+  Assert.equal(
+    event.getAttendeeById(id)?.participationStatus,
+    "ACCEPTED",
+    "the picked identity should be added as an accepted attendee"
+  );
+  const prevEventIcs = event.icalString;
+
+  transport.reset();
+  const updateWin = await openImipMessage(
+    new FileUtils.File(getTestFilePath("data/update-major.eml"))
+  );
+  await clickAction(updateWin, "imipDeclineButton");
+  await TestUtils.waitForCondition(async () => {
+    event = (await CalendarTestUtils.monthView.waitForItemAt(window, 3, 4, 1)).item.parentItem;
+    return event.icalString != prevEventIcs;
+  }, "event updated");
+  await BrowserTestUtils.closeWindow(updateWin);
+
+  Assert.equal(event.getProperty("SEQUENCE"), "2", "the update should be applied");
+  Assert.equal(
+    event.getProperty("X-MOZ-INVITED-ATTENDEE"),
+    id,
+    "X-MOZ-INVITED-ATTENDEE should be kept on the updated event"
+  );
+  Assert.equal(
+    event.getAttendeeById(id)?.participationStatus,
+    "DECLINED",
+    "the picked identity should have declined the update"
+  );
+  Assert.ok(
+    !event.getAttendeeById("mailto:calendar@example.com"),
+    "the calendar's identity should not be added as an attendee"
+  );
+  Assert.equal(transport.sentItems.length, 1, "a response should be sent");
+  Assert.equal(
+    transport.sentItems[0].fromAttendee.id,
+    id,
+    "the response should be sent as the picked identity"
+  );
+
+  await calendar.deleteItem(event);
+});
+
+/**
+ * Tests that a major update shows the identity prompt again when the invited
+ * attendee of the stored event is not known and the calendar's email identity
+ * is not on the guest list.
+ */
+add_task(async function testMajorUpdatePromptsForUnknownIdentity() {
+  setUpCalendarIdentities();
+
+  for (const partStat of ["ACCEPTED", "DECLINED"]) {
+    transport.reset();
+    let dialogPromise = promiseIdentityPrompt(identity);
+    const invite = new FileUtils.File(getTestFilePath("data/single-event.eml"));
+    const win = await openImipMessage(invite);
+    await clickAction(win, "imipAcceptButton");
+    await dialogPromise;
+    await BrowserTestUtils.closeWindow(win);
+
+    const event = (await CalendarTestUtils.monthView.waitForItemAt(window, 3, 4, 1)).item
+      .parentItem;
+    const changedEvent = event.clone();
+    changedEvent.deleteProperty("X-MOZ-INVITED-ATTENDEE");
+    await calendar.modifyItem(changedEvent, event);
+
+    dialogPromise = promiseIdentityPrompt(identity);
+    await doMajorUpdateTest({
+      transport,
+      identity,
+      calendar,
+      partStat,
+      invitedAttendeeId: `mailto:${identity.email}`,
+    });
+    await dialogPromise;
+  }
+});

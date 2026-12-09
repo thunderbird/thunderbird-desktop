@@ -53,7 +53,7 @@ const isXpcshell = Services.env.exists("XPCSHELL_TEST_PROFILE_DIR");
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "Policies",
+    logModule: "Policies",
     // tip: set maxLogLevel to "debug" and use log.debug() to create detailed
     // messages during development. See LOG_LEVELS in Console.sys.mjs for details.
     maxLogLevel: "Error",
@@ -518,6 +518,21 @@ export var Policies = {
     },
   },
 
+  CompressionDictionaryTransportEnabled: {
+    onBeforeAddons(manager, param) {
+      lazy.PoliciesUtils.setAndLockPref(
+        "network.http.dictionaries.enable",
+        param
+      );
+      if (param) {
+        lazy.PoliciesUtils.setAndLockPref(
+          "network.http.dictionaries.require_built_in_root",
+          false
+        );
+      }
+    },
+  },
+
   Cookies: {
     onBeforeUIStartup(manager, param) {
       lazy.addAllowDenyPermissions("cookie", param.Allow, param.Block);
@@ -661,8 +676,8 @@ export var Policies = {
         "browser.download.dir",
         lazy.replacePathVariables(param)
       );
-      // If a custom download directory is being used, just lock folder list to 2.
-      lazy.PoliciesUtils.setAndLockPref("browser.download.folderList", 2);
+      // Don't lock folderList; that disables the download folder UI.
+      lazy.PoliciesUtils.setDefaultPref("browser.download.folderList", 2);
     },
   },
 
@@ -1658,6 +1673,14 @@ export var Policies = {
         // Remove can happen after those are added - no engines are allowed
         // to replace the application provided engines, even if they have been
         // removed.
+        // RemoveAll itself is applied by the search service as engines are
+        // loaded; only the misconfiguration needs reporting here.
+        if (param.RemoveAll && !param.Add?.length) {
+          lazy.reportFailure(
+            "SearchEngines",
+            "RemoveAll requires at least one engine in Add - ignoring it"
+          );
+        }
         if (param.Remove) {
           // Only rerun if the list of engine names has changed.
           await lazy.runOncePerModification(

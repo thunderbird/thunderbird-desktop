@@ -73,6 +73,9 @@
 #include "nsStreamUtils.h"
 #include "nsIFileURL.h"
 #include "nsTextNode.h"  // from dom/base
+#include "nsURLHelper.h"
+#include "nsMailboxUrl.h"
+#include "nsQueryObject.h"
 #include "nsIParserUtils.h"
 #include "nsPIDOMWindowInlines.h"  // For nsPIDOMWindowOuter::GetDocShell - see bug 2046012
 #include "nsWeakReference.h"
@@ -173,7 +176,7 @@ nsMsgCompose::nsMsgCompose() {
   m_composeHTML = false;
 
   mTmpAttachmentsDeleted = false;
-  mSendInFlight = false;
+  mSendsInFlight = 0;
   mDraftDisposition = nsIMsgFolder::nsMsgDispositionState_None;
   mDeliverMode = 0;
 }
@@ -186,7 +189,7 @@ nsMsgCompose::~nsMsgCompose() {
     return;
   }
   m_window = nullptr;
-  if (!mSendInFlight) {
+  if (!mSendsInFlight) {
     // CreateAndSendMessage can still need temporary attachments after the
     // compose window is gone.
     DeleteTmpAttachments();
@@ -246,17 +249,10 @@ nsresult GetNodeLocation(nsINode* inChild, nsCOMPtr<nsINode>* outParent,
   return result;
 }
 
-bool nsMsgCompose::IsEmbeddedObjectSafe(const char* originalScheme,
-                                        const char* originalHost,
-                                        const char* originalPath,
-                                        Element* element) {
-  nsresult rv;
+bool nsMsgCompose::IsEmbeddedObjectSafe(nsIURI* originalUrl, Element* element) {
+  if (!originalUrl) return false;
 
   nsAutoCString objURL;
-
-  if (!originalScheme || !originalPath)  // Having a null host is OK.
-    return false;
-
   RefPtr<HTMLImageElement> image = HTMLImageElement::FromNode(element);
   RefPtr<HTMLAnchorElement> anchor = HTMLAnchorElement::FromNode(element);
 
@@ -270,46 +266,69 @@ bool nsMsgCompose::IsEmbeddedObjectSafe(const char* originalScheme,
     return false;
   }
 
-  if (!objURL.IsEmpty()) {
-    nsCOMPtr<nsIURI> uri;
-    rv = NS_NewURI(getter_AddRefs(uri), objURL);
-    if (NS_SUCCEEDED(rv) && uri) {
-      nsAutoCString scheme;
-      rv = uri->GetScheme(scheme);
-      if (NS_SUCCEEDED(rv) &&
-          scheme.Equals(originalScheme, nsCaseInsensitiveCStringComparator)) {
-        nsAutoCString host;
-        rv = uri->GetAsciiHost(host);
-        // mailbox url don't have a host therefore don't be too strict.
-        if (NS_SUCCEEDED(rv) &&
-            (host.IsEmpty() || originalHost ||
-             host.Equals(originalHost, nsCaseInsensitiveCStringComparator))) {
-          nsAutoCString path;
-          rv = uri->GetPathQueryRef(path);
-          if (NS_SUCCEEDED(rv)) {
-            nsAutoCString orgPath(originalPath);
-            MsgRemoveQueryPart(orgPath);
-            MsgRemoveQueryPart(path);
-            // mailbox: and JS Account URLs have a message number in
-            // the query part of "path query ref". We removed this so
-            // we're not comparing down to the message but down to the folder.
-            // Code in the frontend (in the "error" event listener in
-            // MsgComposeCommands.js that deals with unblocking images) will
-            // prompt if a part of another message is referenced.
-            // A saved message opened for reply or forwarding has a
-            // mailbox: URL.
-            // imap: URLs don't have the message number in the query, so we do
-            // compare it here.
-            // news: URLs use group and key in the query, but it's OK to compare
-            // without them.
-            return path.Equals(orgPath, nsCaseInsensitiveCStringComparator);
-          }
-        }
-      }
+  if (objURL.IsEmpty()) return false;
+
+  nsCOMPtr<nsIURI> uri;
+  nsresult rv = NS_NewURI(getter_AddRefs(uri), objURL);
+  if (NS_FAILED(rv) || !uri) return false;
+
+  nsAutoCString prePath;
+  nsAutoCString originalPrePath;
+  if (NS_FAILED(uri->GetPrePath(prePath)) ||
+      NS_FAILED(originalUrl->GetPrePath(originalPrePath)) ||
+      !prePath.Equals(originalPrePath, nsCaseInsensitiveCStringComparator)) {
+    return false;
+  }
+
+  nsAutoCString path;
+  nsAutoCString orgPath;
+  if (NS_FAILED(uri->GetPathQueryRef(path)) ||
+      NS_FAILED(originalUrl->GetPathQueryRef(orgPath))) {
+    return false;
+  }
+  MsgRemoveQueryPart(orgPath);
+  MsgRemoveQueryPart(path);
+  // JS Account URLs have a message number in the query part of
+  // "path query ref". We removed this so we're not comparing down to the
+  // message but down to the folder.
+  // imap: URLs don't have the message number in the query, so we do
+  // compare it here.
+  if (!path.Equals(orgPath)) return false;
+
+  if (originalUrl->SchemeIs("mailbox")) {
+    RefPtr<nsMailboxUrl> mailboxUrl = do_QueryObject(uri);
+    RefPtr<nsMailboxUrl> originalMailboxUrl = do_QueryObject(originalUrl);
+    nsMsgKey key;
+    nsMsgKey originalKey;
+    return mailboxUrl && originalMailboxUrl &&
+           NS_SUCCEEDED(mailboxUrl->GetMessageKey(&key)) &&
+           NS_SUCCEEDED(originalMailboxUrl->GetMessageKey(&originalKey)) &&
+           key == originalKey;
+  }
+
+  // news: URLs select the article by the group and key in the query.
+  if (originalUrl->SchemeIs("news") || originalUrl->SchemeIs("snews")) {
+    nsAutoCString query;
+    nsAutoCString originalQuery;
+    if (NS_FAILED(uri->GetQuery(query)) ||
+        NS_FAILED(originalUrl->GetQuery(originalQuery))) {
+      return false;
+    }
+    URLParams params;
+    URLParams originalParams;
+    params.ParseInput(query);
+    originalParams.ParseInput(originalQuery);
+    for (const auto& name : {"group"_ns, "key"_ns}) {
+      nsAutoCString value;
+      nsAutoCString originalValue;
+      if (params.Has(name) != originalParams.Has(name)) return false;
+      params.Get(name, value);
+      originalParams.Get(name, originalValue);
+      if (!value.Equals(originalValue)) return false;
     }
   }
 
-  return false;
+  return true;
 }
 
 /* The purpose of this function is to mark any embedded object that wasn't a
@@ -320,7 +339,6 @@ bool nsMsgCompose::IsEmbeddedObjectSafe(const char* originalScheme,
 nsresult nsMsgCompose::TagEmbeddedObjects(nsIEditor* aEditor) {
   nsresult rv = NS_OK;
   uint32_t count;
-  uint32_t i;
 
   if (!aEditor) return NS_ERROR_FAILURE;
 
@@ -333,32 +351,24 @@ nsresult nsMsgCompose::TagEmbeddedObjects(nsIEditor* aEditor) {
   if (NS_FAILED(aNodeList->GetLength(&count))) return NS_ERROR_FAILURE;
 
   nsCOMPtr<nsIURI> originalUrl;
-  nsCString originalScheme;
-  nsCString originalHost;
-  nsCString originalPath;
 
-  // first, convert the rdf original msg uri into a url that represents the
-  // message...
+  // Convert the original message URI, such as
+  // mailbox-message://nobody@Local%20Folders/Inbox#<key>, to the URL that
+  // loads the message, such as mailbox:///<folder path>?number=<key>.
   nsCOMPtr<nsIMsgMessageService> msgService;
   rv = GetMessageServiceFromURI(mOriginalMsgURI, getter_AddRefs(msgService));
   if (NS_SUCCEEDED(rv)) {
-    rv = msgService->GetUrlForUri(mOriginalMsgURI, false,
-                                  getter_AddRefs(originalUrl));
-    if (NS_SUCCEEDED(rv) && originalUrl) {
-      originalUrl->GetScheme(originalScheme);
-      originalUrl->GetAsciiHost(originalHost);
-      originalUrl->GetPathQueryRef(originalPath);
-    }
+    msgService->GetUrlForUri(mOriginalMsgURI, false,
+                             getter_AddRefs(originalUrl));
   }
 
   // Then compare the url of each embedded objects with the original message.
   // If they a not coming from the original message, they should not be sent
   // with the message.
-  for (i = 0; i < count; i++) {
+  for (uint32_t i = 0; i < count; i++) {
     nsCOMPtr<Element> domElement = do_QueryElementAt(aNodeList, i);
     if (!domElement) continue;
-    if (IsEmbeddedObjectSafe(originalScheme.get(), originalHost.get(),
-                             originalPath.get(), domElement))
+    if (IsEmbeddedObjectSafe(originalUrl, domElement))
       continue;  // Don't need to tag this object, it's safe to send it.
 
     // The source of this object should not be sent with the message.
@@ -1068,7 +1078,6 @@ nsMsgCompose::SendMsgToServer(MSG_DeliverMode deliverMode,
     // We need an nsIMsgSend instance to send the message. Allow extensions
     // to override the default SMTP sender by observing mail-set-sender.
     mMsgSend = nullptr;
-    mSendInFlight = false;
     mDeliverMode = deliverMode;  // save for possible access by observer.
 
     // Allow extensions to specify an outgoing server.
@@ -1119,7 +1128,7 @@ nsMsgCompose::SendMsgToServer(MSG_DeliverMode deliverMode,
 
       // Create the listener for the send operation...
       RefPtr<nsMsgComposeSendListener> composeSendListener =
-          new nsMsgComposeSendListener(this, deliverMode);
+          new nsMsgComposeSendListener(this, deliverMode, mProgress, mMsgSend);
 
       if (mProgress) {
         mProgress->RegisterListener(composeSendListener);
@@ -1130,13 +1139,17 @@ nsMsgCompose::SendMsgToServer(MSG_DeliverMode deliverMode,
       // backend...if not, just pass nullptr
       //
       RefPtr<mozilla::dom::Promise> promise;
-      mSendInFlight = true;
+      // Count the send while its backend may still need temporary
+      // attachments, from before it starts. Another send can be in flight at
+      // the same time. SendMsg() ends the count when the promise settles.
+      mSendsInFlight++;
       rv = mMsgSend->CreateAndSendMessage(
           m_composeHTML ? m_editor.get() : nullptr, identity, accountKey,
           m_compFields, false, false, (nsMsgDeliverMode)deliverMode, nullptr,
           m_composeHTML ? TEXT_HTML : TEXT_PLAIN, bodyString, nullptr,
           mProgress, composeSendListener, mSmtpPassword, mOriginalMsgURI, mType,
           getter_AddRefs(promise));
+      if (!promise) mSendsInFlight--;
       promise.forget(aPromise);
     } else
       rv = NS_ERROR_FAILURE;
@@ -1285,24 +1298,29 @@ MOZ_CAN_RUN_SCRIPT_BOUNDARY NS_IMETHODIMP nsMsgCompose::SendMsg(
   rv = SendMsgToServer(deliverMode, identity, accountKey,
                        getter_AddRefs(promise));
 
-  auto finishMessageSend = [](nsMsgCompose* compose) {
+  auto finishMessageSend = [counted = !!promise](nsMsgCompose* compose) {
     // Keep mMsgSend for deferred OnStopCopy; only end the temporary-attachment
     // guard.
-    compose->mSendInFlight = false;
-    if (!compose->m_window) compose->DeleteTmpAttachments();
+    if (counted) compose->mSendsInFlight--;
+    if (!compose->mSendsInFlight && !compose->m_window) {
+      compose->DeleteTmpAttachments();
+    }
   };
 
+  // A later operation can replace mMsgSend and mProgress before this one
+  // fails, so keep this operation's own.
   RefPtr<nsMsgCompose> self = this;
-  auto handleFailure = [self = std::move(self), deliverMode,
-                        finishMessageSend](nsresult rv) {
+  auto handleFailure = [self = std::move(self), deliverMode, finishMessageSend,
+                        msgSend = nsCOMPtr<nsIMsgSend>(mMsgSend),
+                        progress = nsCOMPtr<nsIMsgProgress>(mProgress)](
+                           nsresult rv) {
     self->NotifyStateListeners(
         nsIMsgComposeNotificationType::ComposeProcessDone, rv);
     // User cancel already updated compose state; do not show a generic send
     // error alert.
     if (rv != NS_ERROR_ABORT) {
       nsCOMPtr<nsIMsgSendReport> sendReport;
-      if (self->mMsgSend)
-        self->mMsgSend->GetSendReport(getter_AddRefs(sendReport));
+      if (msgSend) msgSend->GetSendReport(getter_AddRefs(sendReport));
       if (sendReport) {
         sendReport->DisplayReport(nullptr);
       } else {
@@ -1328,7 +1346,7 @@ MOZ_CAN_RUN_SCRIPT_BOUNDARY NS_IMETHODIMP nsMsgCompose::SendMsg(
         ShowSendAlert(fluentId);
       }
     }
-    if (self->mProgress) self->mProgress->CloseProgressDialog(true);
+    if (progress) progress->CloseProgressDialog(true);
 
     finishMessageSend(self);
   };
@@ -1904,7 +1922,6 @@ NS_IMETHODIMP nsMsgCompose::SetMessageSend(nsIMsgSend* aMsgSend) {
 
 NS_IMETHODIMP nsMsgCompose::ClearMessageSend() {
   mMsgSend = nullptr;
-  mSendInFlight = false;
   return NS_OK;
 }
 
@@ -2975,12 +2992,24 @@ NS_IMPL_ISUPPORTS(nsMsgComposeSendListener, nsIMsgSendListener,
                   nsISupportsWeakReference)
 
 nsMsgComposeSendListener::nsMsgComposeSendListener(nsIMsgCompose* compose,
-                                                   MSG_DeliverMode deliverMode)
+                                                   MSG_DeliverMode deliverMode,
+                                                   nsIMsgProgress* progress,
+                                                   nsIMsgSend* msgSend)
     : mWeakComposeObj(do_GetWeakReference(compose)),
       mComposeKeepAlive(compose),
-      mDeliverMode(deliverMode) {}
+      mDeliverMode(deliverMode),
+      mProgress(progress),
+      mWeakMsgSend(do_GetWeakReference(msgSend)) {
+  NS_WARNING_ASSERTION(!msgSend || mWeakMsgSend,
+                       "The message send object must support weak references");
+}
 
 nsMsgComposeSendListener::~nsMsgComposeSendListener(void) {}
+
+already_AddRefed<nsIMsgSend> nsMsgComposeSendListener::GetOwnMessageSend() {
+  nsCOMPtr<nsIMsgSend> msgSend = do_QueryReferent(mWeakMsgSend);
+  return msgSend.forget();
+}
 
 nsresult nsMsgComposeSendListener::OnStartSending(const char* aMsgID,
                                                   uint32_t aMsgSize) {
@@ -3051,8 +3080,7 @@ nsresult nsMsgComposeSendListener::OnStopSending(const char* aMsgID,
 
   nsCOMPtr<nsIMsgCompose> msgCompose = do_QueryReferent(mWeakComposeObj);
   if (msgCompose) {
-    nsCOMPtr<nsIMsgProgress> progress;
-    msgCompose->GetProgress(getter_AddRefs(progress));
+    nsCOMPtr<nsIMsgProgress> progress = mProgress;
 
     if (NS_SUCCEEDED(aStatus)) {
       // only process the reply flags if we successfully sent the message
@@ -3128,8 +3156,7 @@ nsresult nsMsgComposeSendListener::OnStopCopy(nsresult aStatus) {
     // we have to do something with the window....SHOW if failed, Close
     // if succeeded
 
-    nsCOMPtr<nsIMsgProgress> progress;
-    msgCompose->GetProgress(getter_AddRefs(progress));
+    nsCOMPtr<nsIMsgProgress> progress = mProgress;
     if (progress) {
       // Unregister ourself from msg compose progress
       progress->UnregisterListener(this);
@@ -3159,7 +3186,12 @@ nsresult nsMsgComposeSendListener::OnStopCopy(nsresult aStatus) {
         }
       }
     }
-    msgCompose->ClearMessageSend();
+    nsCOMPtr<nsIMsgSend> currentSend;
+    msgCompose->GetMessageSend(getter_AddRefs(currentSend));
+    nsCOMPtr<nsIMsgSend> ownSend = GetOwnMessageSend();
+    if (SameCOMIdentity(currentSend, ownSend)) {
+      msgCompose->ClearMessageSend();
+    }
   }
 
   // OnStopCopy() is the final callback for sends that reached the copy/save
@@ -3176,6 +3208,21 @@ nsresult nsMsgComposeSendListener::GetMsgFolder(nsIMsgCompose* compObj,
   NS_ENSURE_SUCCESS(rv, rv);
 
   return GetOrCreateFolder(folderUri, msgFolder);
+}
+
+/**
+ * Return whether the nearest folder designated as Drafts or Templates, starting
+ * with `folder` and walking up, makes messages in `folder` drafts or templates
+ * that may be replaced. Unless a template is being saved, templates must be
+ * kept, which also applies to folders designated as both.
+ */
+static bool IsReplaceableDraftOrTemplate(nsIMsgFolder* folder,
+                                         bool isSaveTemplate) {
+  uint32_t role = 0;
+  nsresult rv = folder->GetNearestFlags(
+      nsMsgFolderFlags::Drafts | nsMsgFolderFlags::Templates, &role);
+  if (NS_FAILED(rv) || !role) return false;
+  return isSaveTemplate || !(role & nsMsgFolderFlags::Templates);
 }
 
 nsresult nsMsgComposeSendListener::RemoveDraftOrTemplate(nsIMsgCompose* compObj,
@@ -3198,14 +3245,10 @@ nsresult nsMsgComposeSendListener::RemoveDraftOrTemplate(nsIMsgCompose* compObj,
           "RemoveDraftOrTemplate can't get msg folder interface pointer");
       if (NS_FAILED(rv) || !msgFolder) break;
 
-      // Only do this if it's a drafts or templates folder.
-      uint32_t flags;
-      msgFolder->GetFlags(&flags);
-      if (!(flags & (nsMsgFolderFlags::Drafts | nsMsgFolderFlags::Templates)))
-        break;
-      // Only delete a template when saving a new one, never delete a template
-      // when sending.
-      if (!isSaveTemplate && (flags & nsMsgFolderFlags::Templates)) break;
+      // Only do this if it's in a drafts or templates folder (or a subfolder
+      // of one). Only delete a template when saving a new one, never delete a
+      // template when sending.
+      if (!IsReplaceableDraftOrTemplate(msgFolder, isSaveTemplate)) break;
 
       // Only remove if the message is actually in the db. It might have only
       // been in the use cache.
@@ -3243,14 +3286,10 @@ nsresult nsMsgComposeSendListener::RemoveDraftOrTemplate(nsIMsgCompose* compObj,
                    "The draft folder MUST be an imap folder in order to mark "
                    "the msg delete!");
       if (NS_SUCCEEDED(rv) && imapFolder) {
-        // Only do this if it's a drafts or templates folder.
-        uint32_t flags;
-        msgFolder->GetFlags(&flags);
-        if (!(flags & (nsMsgFolderFlags::Drafts | nsMsgFolderFlags::Templates)))
-          return NS_OK;
-        // Only delete a template when saving a new one, never delete a template
-        // when sending.
-        if (!isSaveTemplate && (flags & nsMsgFolderFlags::Templates))
+        // Only do this if it's in a drafts or templates folder (or a subfolder
+        // of one). Only delete a template when saving a new one, never delete
+        // a template when sending.
+        if (!IsReplaceableDraftOrTemplate(msgFolder, isSaveTemplate))
           return NS_OK;
 
         const char* str = PL_strchr(msgURI.get(), '#');
@@ -3318,23 +3357,30 @@ nsresult nsMsgComposeSendListener::RemoveCurrentDraftMessage(
   if (calledByCopy) {
     nsMsgKey newUid = 0;
     nsCOMPtr<nsIMsgFolder> savedToFolder;
-    nsCOMPtr<nsIMsgSend> msgSend;
-    rv = compObj->GetMessageSend(getter_AddRefs(msgSend));
-    if (!msgSend) NS_WARNING("RemoveCurrentDraftMessage msgSend is null.");
-    if (NS_FAILED(rv) || !msgSend) return rv;
+    nsCOMPtr<nsIMsgSend> msgSend = GetOwnMessageSend();
+    if (!msgSend) {
+      NS_WARNING("RemoveCurrentDraftMessage msgSend is null.");
+      return NS_OK;
+    }
 
     rv = msgSend->GetMessageKey(&newUid);
     NS_ENSURE_SUCCESS(rv, rv);
 
-    // Make sure we have a folder interface pointer
-    rv = GetMsgFolder(compObj, getter_AddRefs(savedToFolder));
+    // Take the folder from the same operation as the key. The compose
+    // object's saved folder may already be another operation's.
+    nsAutoCString folderUri;
+    rv = msgSend->GetFolderUri(folderUri);
+    NS_ENSURE_SUCCESS(rv, rv);
+    if (!folderUri.IsEmpty()) {
+      rv = GetOrCreateFolder(folderUri, getter_AddRefs(savedToFolder));
+    }
 
     // Reset draft (uid) url with the new uid.
     if (savedToFolder && newUid != nsMsgKey_None) {
-      uint32_t folderFlags;
-      savedToFolder->GetFlags(&folderFlags);
-      if (folderFlags &
-          (nsMsgFolderFlags::Drafts | nsMsgFolderFlags::Templates)) {
+      uint32_t role = 0;
+      if (NS_SUCCEEDED(savedToFolder->GetNearestFlags(
+              nsMsgFolderFlags::Drafts | nsMsgFolderFlags::Templates, &role)) &&
+          role) {
         nsCString newDraftIdURL;
         rv = savedToFolder->GenerateMessageURI(newUid, newDraftIdURL);
         NS_ENSURE_SUCCESS(rv, rv);
@@ -3360,8 +3406,7 @@ NS_IMETHODIMP nsMsgComposeSendListener::OnStateChange(
   if (aStateFlags == nsIWebProgressListener::STATE_STOP) {
     nsCOMPtr<nsIMsgCompose> msgCompose = do_QueryReferent(mWeakComposeObj);
     if (msgCompose) {
-      nsCOMPtr<nsIMsgProgress> progress;
-      msgCompose->GetProgress(getter_AddRefs(progress));
+      nsCOMPtr<nsIMsgProgress> progress = mProgress;
 
       // Time to stop any pending operation...
       if (progress) {
@@ -3379,8 +3424,7 @@ NS_IMETHODIMP nsMsgComposeSendListener::OnStateChange(
         }
       }
 
-      nsCOMPtr<nsIMsgSend> msgSend;
-      msgCompose->GetMessageSend(getter_AddRefs(msgSend));
+      nsCOMPtr<nsIMsgSend> msgSend = GetOwnMessageSend();
       if (msgSend) msgSend->Abort();
 
       // A rejected send promise produces no further send/copy callback, not

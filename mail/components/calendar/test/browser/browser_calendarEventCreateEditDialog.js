@@ -95,7 +95,7 @@ function waitForNextSourceError(element = dialog) {
 
 async function waitForMode(mode, element = dialog) {
   await TestUtils.waitForCondition(
-    () => element.mode == mode,
+    () => selectEventState(element, "selectDialogMode") == mode,
     `Waiting for the create/edit dialog to enter ${mode} mode`
   );
 }
@@ -103,23 +103,6 @@ async function waitForMode(mode, element = dialog) {
 async function resetToCreateMode(element = dialog) {
   element.setCalendarEventRoute();
   await waitForMode("create", element);
-}
-
-async function closeDialog(element = dialog) {
-  if (!element.open) {
-    return;
-  }
-  const closed = BrowserTestUtils.waitForMutationCondition(
-    element,
-    {
-      attributes: true,
-      attributeFilter: ["open"],
-    },
-    () => !element.open,
-    "Waiting for the create/edit dialog to close"
-  );
-  element.close();
-  await closed;
 }
 
 function assertCenteredInCalendarView(message) {
@@ -273,7 +256,7 @@ add_task(async function test_reopeningDialogResetsSubview() {
     "Description should open before closing the dialog."
   );
 
-  await closeDialog();
+  await closeDialog(dialog);
 
   Assert.ok(
     manager.isDefaultSubviewVisible(),
@@ -289,7 +272,7 @@ add_task(async function test_reopeningDialogResetsSubview() {
     BrowserTestUtils.isHidden(subview),
     "Description should be hidden after reopening the dialog."
   );
-  await closeDialog();
+  await closeDialog(dialog);
 });
 
 add_task(async function test_accessibleStaticDialogShell() {
@@ -646,9 +629,9 @@ add_task(async function test_createRouteDoesNotLoadASourceEvent() {
       "A create route can show without a source event"
     );
     Assert.equal(
-      dialog.mode,
+      selectEventState(dialog, "selectDialogMode"),
       "create",
-      "The empty route remains in create mode"
+      "The empty route should remain in create mode"
     );
     Assert.ok(!sourceLoaded, "The create route does not load a source event");
   } finally {
@@ -686,7 +669,7 @@ add_task(async function test_opensToLeftOfExistingEvent() {
       "The dialog top should be slightly above the existing calendar event"
     );
   } finally {
-    await closeDialog();
+    await closeDialog(dialog);
   }
 });
 
@@ -719,7 +702,7 @@ add_task(async function test_opensToRightOfCalendarCell() {
       "The dialog top should be slightly above the calendar cell"
     );
   } finally {
-    await closeDialog();
+    await closeDialog(dialog);
   }
 });
 
@@ -757,7 +740,7 @@ add_task(async function test_opensNextToSelectedRangeWithoutOverflow() {
       "The dialog should sit slightly above the range, or higher if needed to fit inside the calendar view"
     );
   } finally {
-    await closeDialog();
+    await closeDialog(dialog);
   }
 });
 
@@ -774,7 +757,7 @@ add_task(async function test_createRouteWithoutCalendarTargetCenters() {
     ]) {
       await dialog.show(event);
       assertCenteredInCalendarView(entryPoint);
-      await closeDialog();
+      await closeDialog(dialog);
     }
 
     const containerRect = container.getBoundingClientRect();
@@ -792,7 +775,7 @@ add_task(async function test_createRouteWithoutCalendarTargetCenters() {
       "The maximum-width dialog has the expected right margin"
     );
   } finally {
-    await closeDialog();
+    await closeDialog(dialog);
     dialog.style.removeProperty("width");
   }
 });
@@ -825,7 +808,7 @@ add_task(async function test_createRouteKeepsItsOpenPositionWhenScrolled() {
     );
   } finally {
     container.scrollTop = 0;
-    await closeDialog();
+    await closeDialog(dialog);
   }
 });
 
@@ -838,9 +821,9 @@ add_task(async function test_attributeDrivenSourceLoader() {
   const source = await sourceLoaded;
 
   Assert.equal(
-    dialog.mode,
+    selectEventState(dialog, "selectDialogMode"),
     "edit",
-    "The identifying attributes select edit mode"
+    "The identifying attributes should select edit mode"
   );
   Assert.equal(
     source.identity.calendarId,
@@ -910,7 +893,11 @@ add_task(async function test_atomicRouteUpdatesClearModeAndRecurrence() {
     recurrenceId: String(recurringEvent.startDate.nativeTime),
   });
   await recurringSourceLoaded;
-  Assert.equal(dialog.mode, "edit", "The atomic route selects edit mode");
+  Assert.equal(
+    selectEventState(dialog, "selectDialogMode"),
+    "edit",
+    "The atomic route should select edit mode"
+  );
 
   const sourceLoaded = waitForNextSourceLoad();
   dialog.setCalendarEventRoute({
@@ -931,9 +918,9 @@ add_task(async function test_atomicRouteUpdatesClearModeAndRecurrence() {
 
   dialog.setCalendarEventRoute();
   Assert.equal(
-    dialog.mode,
+    selectEventState(dialog, "selectDialogMode"),
     null,
-    "Clearing a route resets edit mode immediately"
+    "Clearing a route should reset edit mode immediately"
   );
   await waitForMode("create");
 });
@@ -1152,15 +1139,17 @@ add_task(async function test_dialogSessionsAreIsolatedAndReloadedAfterClose() {
 add_task(async function test_createAndEditDraftLifecycle() {
   await resetToCreateMode();
 
-  Assert.deepEqual(
-    dialog.draft,
+  await assertEventState(
+    dialog,
+    "selectCurrentDraft",
     {
       availability: "busy",
       calendarId: calendar.id,
       categories: [],
       description: "",
-      enabledRows: { video: false },
+      enabledRows: { video: false, location: false },
       videoUrl: "",
+      location: "",
     },
     "Create mode should start with the default draft values."
   );
@@ -1169,27 +1158,34 @@ add_task(async function test_createAndEditDraftLifecycle() {
     calendarId: calendar.id,
     title: "Field provider title",
   });
-  Assert.deepEqual(
-    dialog.draft,
+  await assertEventState(
+    dialog,
+    "selectCurrentDraft",
     {
       calendarId: calendar.id,
       title: "Field provider title",
     },
     "The create draft should accept field defaults."
   );
-  Assert.ok(!dialog.isDirty, "Create defaults set the starting values");
+  Assert.ok(
+    !selectEventState(dialog, "selectIsDirty"),
+    "Create defaults should set the starting values"
+  );
 
   const sourceLoaded = waitForNextSourceLoad();
   dialog.setAttribute("calendar-id", calendar.id);
   dialog.setAttribute("event-id", calendarEvent.id);
   const source = await sourceLoaded;
   await TestUtils.waitForCondition(
-    () => dialog.draft?.title == calendarEvent.title,
+    () =>
+      selectEventState(dialog, "selectCurrentDraft")?.title ==
+      calendarEvent.title,
     "Waiting for source data to set the edit draft"
   );
 
-  Assert.deepEqual(
-    dialog.draft,
+  await assertEventState(
+    dialog,
+    "selectCurrentDraft",
     {
       attendees: [],
       calendarId: calendar.id,
@@ -1201,19 +1197,28 @@ add_task(async function test_createAndEditDraftLifecycle() {
       start: source.snapshot.event.start,
       title: calendarEvent.title,
       videoUrl: source.snapshot.event.videoUrl,
-      enabledRows: { video: false },
+      location: source.snapshot.event.location,
+      enabledRows: { video: false, location: false },
     },
     "Edit mode should copy source data into a draft."
   );
 
-  Assert.ok(!dialog.isDirty, "A newly loaded edit draft is clean");
+  Assert.ok(
+    !selectEventState(dialog, "selectIsDirty"),
+    "A newly loaded edit draft should be clean"
+  );
 
   dialog.updateDraftSection("title", { title: "Unsaved title" });
-  Assert.equal(dialog.draft.title, "Unsaved title", "The draft changes");
-  Assert.deepEqual(
-    dialog.dirtySections,
+  Assert.equal(
+    selectEventState(dialog, "selectCurrentDraft").title,
+    "Unsaved title",
+    "The draft should use the updated title"
+  );
+  await assertEventState(
+    dialog,
+    "selectDirtySections",
     ["title"],
-    "The dirty section is tracked"
+    "Only the title should differ from its starting value"
   );
   Assert.equal(
     source.snapshot.event.title,
@@ -1226,25 +1231,30 @@ add_task(async function test_createAndEditDraftLifecycle() {
   dialog.setAttribute("recurrence-id", recurringEvent.startDate.nativeTime);
   await recurringSourceLoaded;
   await TestUtils.waitForCondition(
-    () => dialog.draft?.title == recurringEvent.title,
+    () =>
+      selectEventState(dialog, "selectCurrentDraft")?.title ==
+      recurringEvent.title,
     "Waiting for new source data to reset the draft"
   );
-  Assert.deepEqual(
-    dialog.dirtySections,
+  await assertEventState(
+    dialog,
+    "selectDirtySections",
     [],
-    "Loading new source data clears old changed state"
+    "Loading new source data should clear the list of changed sections"
   );
 
   await resetToCreateMode();
-  Assert.deepEqual(
-    dialog.draft,
+  await assertEventState(
+    dialog,
+    "selectCurrentDraft",
     {
       availability: "busy",
       calendarId: calendar.id,
       categories: [],
       description: "",
-      enabledRows: { video: false },
+      enabledRows: { video: false, location: false },
       videoUrl: "",
+      location: "",
     },
     "Clearing an edit route should restore the create defaults."
   );
@@ -1277,9 +1287,9 @@ add_task(async function test_incompleteSourceIdentityIsNotLoaded() {
   const error = await sourceError;
 
   Assert.equal(
-    dialog.mode,
+    selectEventState(dialog, "selectDialogMode"),
     null,
-    "An incomplete route selects neither dialog mode"
+    "An incomplete route should select neither dialog mode"
   );
   Assert.equal(
     error.code,
@@ -1967,8 +1977,14 @@ add_task(async function test_saveButtonDisabledValidityState() {
     title: "Field provider title",
   });
 
-  Assert.ok(!dialog.isDirty, "Create defaults should set the starting values");
-  Assert.ok(dialog.canSave, "The create draft should pass field validation");
+  Assert.ok(
+    !selectEventState(dialog, "selectIsDirty"),
+    "Create defaults should set the starting values"
+  );
+  Assert.ok(
+    selectEventState(dialog, "selectCanSave"),
+    "The create draft should pass field validation"
+  );
   Assert.ok(!saveButton.disabled, "Save should be enabled in create mode");
 
   // Simulate an invalid title in the create draft.
@@ -1984,12 +2000,16 @@ add_task(async function test_saveButtonDisabledValidityState() {
     }
   );
 
-  Assert.deepEqual(
-    dialog.dirtySections,
+  await assertEventState(
+    dialog,
+    "selectDirtySections",
     ["title"],
     "The calendar title should be dirty"
   );
-  Assert.ok(!dialog.canSave, "An invalid title should fail field validation");
+  Assert.ok(
+    !selectEventState(dialog, "selectCanSave"),
+    "An invalid title should fail field validation"
+  );
   Assert.ok(
     !saveButton.disabled,
     "Create Save should stay enabled so corrected fields can be checked again"
@@ -2004,8 +2024,9 @@ add_task(async function test_saveButtonDisabledValidityState() {
 
   const source = await sourceLoaded;
 
-  Assert.deepEqual(
-    dialog.draft,
+  await assertEventState(
+    dialog,
+    "selectCurrentDraft",
     {
       attendees: [],
       calendarId: calendar.id,
@@ -2017,11 +2038,15 @@ add_task(async function test_saveButtonDisabledValidityState() {
       start: source.snapshot.event.start,
       title: calendarEvent.title,
       videoUrl: source.snapshot.event.videoUrl,
-      enabledRows: { video: false },
+      location: source.snapshot.event.location,
+      enabledRows: { video: false, location: false },
     },
     "Edit mode should copy source data into a draft"
   );
-  Assert.ok(!dialog.isDirty, "A newly loaded edit draft should be clean");
+  Assert.ok(
+    !selectEventState(dialog, "selectIsDirty"),
+    "A newly loaded edit draft should be clean"
+  );
   Assert.ok(!saveButton.disabled, "The save button should be enabled");
 
   // Simulate an invalid title in the loaded edit draft.
@@ -2037,8 +2062,9 @@ add_task(async function test_saveButtonDisabledValidityState() {
     }
   );
 
-  Assert.deepEqual(
-    dialog.dirtySections,
+  await assertEventState(
+    dialog,
+    "selectDirtySections",
     ["title"],
     "The calendar title should be dirty"
   );
@@ -2047,12 +2073,13 @@ add_task(async function test_saveButtonDisabledValidityState() {
   // Restore the title and its field validation result.
   dialog.updateDraftSection("title", { title: "Unsaved title" });
   Assert.equal(
-    dialog.draft.title,
+    selectEventState(dialog, "selectCurrentDraft").title,
     "Unsaved title",
     "The draft title should change"
   );
-  Assert.deepEqual(
-    dialog.dirtySections,
+  await assertEventState(
+    dialog,
+    "selectDirtySections",
     ["title"],
     "The calendar title should be dirty"
   );
@@ -2120,7 +2147,7 @@ add_task(async function test_saveButtonStateForOperationStatus() {
   Assert.ok(dialog.open, "A failed Save should leave the dialog open");
   Assert.ok(!saveButton.disabled, "A failed Save should enable retry");
   Assert.equal(
-    dialog.draft.title,
+    selectEventState(dialog, "selectCurrentDraft").title,
     calendarEvent.title,
     "A failed Save should retain the draft title"
   );
@@ -2168,7 +2195,7 @@ add_task(async function test_emptyCreateTitleCannotSave() {
 
   try {
     Assert.strictEqual(
-      dialog.canSave,
+      selectEventState(dialog, "selectCanSave"),
       false,
       "An untouched empty title should prevent saving"
     );
@@ -2190,7 +2217,7 @@ add_task(async function test_titleLoadsDraftValuesAndHints() {
     "A new, empty event title should have a placeholder hint"
   );
   Assert.equal(
-    dialog.draft.title,
+    selectEventState(dialog, "selectCurrentDraft").title,
     undefined,
     "New events should have an empty title"
   );
@@ -2230,7 +2257,7 @@ add_task(async function test_titleEditingAndValidation() {
     input.select();
     EventUtils.sendString("Changed title", browser.contentWindow);
     Assert.equal(
-      dialog.draft.title,
+      selectEventState(dialog, "selectCurrentDraft").title,
       "Changed title",
       "Entering text should update the event's draft title"
     );
@@ -2259,7 +2286,10 @@ add_task(async function test_titleEditingAndValidation() {
       "true",
       "An empty title should be marked invalid"
     );
-    Assert.ok(!dialog.canSave, "An empty title should prevent saving");
+    Assert.ok(
+      !selectEventState(dialog, "selectCanSave"),
+      "An empty title should prevent saving"
+    );
 
     input.focus();
     EventUtils.sendString("   ", browser.contentWindow);
@@ -2268,7 +2298,7 @@ add_task(async function test_titleEditingAndValidation() {
       "A whitespace-only title should show the 'Required' message"
     );
     Assert.equal(
-      dialog.draft.title,
+      selectEventState(dialog, "selectCurrentDraft").title,
       "   ",
       "Entering whitespace should update the draft title"
     );
@@ -2278,7 +2308,10 @@ add_task(async function test_titleEditingAndValidation() {
       BrowserTestUtils.isHidden(required),
       "Entering a valid title should hide the required message"
     );
-    Assert.ok(dialog.canSave, "A valid title should allow saving");
+    Assert.ok(
+      selectEventState(dialog, "selectCanSave"),
+      "A valid title should allow saving"
+    );
 
     input.select();
     EventUtils.synthesizeKey("KEY_Backspace", {}, browser.contentWindow);
@@ -2339,18 +2372,18 @@ add_task(async function test_titleLengthLimitAndTooltip() {
     );
 
     Assert.ok(
-      dialog.canSave,
+      selectEventState(dialog, "selectCanSave"),
       "An unchanged loaded long title should allow saving"
     );
 
     dialog.updateDraftSection("calendar", { calendarId: "other-calendar" });
     Assert.equal(
-      dialog.draft.title,
+      selectEventState(dialog, "selectCurrentDraft").title,
       longTitle,
       "Changing another field should not shorten the title"
     );
     Assert.ok(
-      dialog.canSave,
+      selectEventState(dialog, "selectCanSave"),
       "Changing another field should keep the unchanged long title valid"
     );
 
@@ -2369,7 +2402,7 @@ add_task(async function test_titleLengthLimitAndTooltip() {
       "Editing a title over 180 characters should mark it invalid"
     );
     Assert.ok(
-      !dialog.canSave,
+      !selectEventState(dialog, "selectCanSave"),
       "A title over 180 characters should prevent saving"
     );
 

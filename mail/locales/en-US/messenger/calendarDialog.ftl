@@ -206,6 +206,8 @@ calendar-dialog-attachments-row-icon =
 
 calendar-dialog-attachments-label = Attachments
 
+calendar-event-add-attachment = Add attachments
+
 calendar-dialog-attachment-link-icon =
   .alt = Linked attachment
 
@@ -349,3 +351,5 @@ calendar-event-guests-invited =
         [one] { $count } guest invited
        *[other] { $count } guests invited
     }
+
+calendar-event-create-edit-location-label = Location

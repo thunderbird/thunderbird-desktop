@@ -39,6 +39,10 @@ add_setup(() => {
  *   - Checks or changes the dialog and returns a button name, defaulting to cancel.
  * @param {number} [firstArticle=1] - First available article number.
  * @param {string} [readSet=""] - Initially read article numbers and ranges.
+ * @param {string} [knownArtsSet=""] - Initially known article numbers and
+ *   ranges.
+ * @param {function(nsIMsgNewsFolder)} [beforeCleanUp] - Called after the
+ *   dialog closed, before the read-set changes are committed.
  * @returns {Promise<number[]>} The requested article range, or an empty array
  *   when cancelled. Commits read-set changes before returning.
  */
@@ -47,7 +51,9 @@ async function withDownloadDialog(
   articleCount,
   callback,
   firstArticle = 1,
-  readSet = ""
+  readSet = "",
+  knownArtsSet = "",
+  beforeCleanUp
 ) {
   const rootFolder = server.rootFolder;
   rootFolder.createSubfolder(groupName);
@@ -55,6 +61,7 @@ async function withDownloadDialog(
     .getChildNamed(groupName)
     .QueryInterface(Ci.nsIMsgNewsFolder);
   folder.setReadSetFromStr(readSet);
+  folder.msgDatabase.dBFolderInfo.knownArtsSet = knownArtsSet;
   const newsGroup = new NntpNewsGroup(server, folder);
 
   const dialogPromise = BrowserTestUtils.promiseAlertDialogOpen(
@@ -93,6 +100,7 @@ async function withDownloadDialog(
     firstArticle + articleCount - 1
   );
   await dialogPromise;
+  beforeCleanUp?.(folder);
   newsGroup.cleanUp();
   return range;
 }
@@ -258,6 +266,119 @@ add_task(async function test_downloadSomeAndSaveSettings() {
       assertSettings(win, 250, markOldRead);
     });
   }
+});
+
+add_task(async function test_markOldReadKeepsOtherReadChanges() {
+  server.maxArticles = 500;
+  server.markOldRead = true;
+  const groupName = "test.concurrent";
+  await withDownloadDialog(groupName, 10000, win => {
+    // Simulate an article marked read while the dialog is open.
+    server.rootFolder
+      .getChildNamed(groupName)
+      .msgDatabase.QueryInterface(Ci.nsINewsDatabase)
+      .readSet.add(9900);
+    assertSettings(win, 500, true);
+    return "accept";
+  });
+  const folder = server.rootFolder
+    .getChildNamed(groupName)
+    .QueryInterface(Ci.nsIMsgNewsFolder);
+  Assert.equal(
+    folder.newsrcLine.split(":")[1].trim(),
+    "1-9500,9900",
+    "Marking omitted headers read should keep other read changes"
+  );
+});
+
+add_task(async function test_markOldReadMarksHeadersAfterCommit() {
+  server.maxArticles = 500;
+  server.markOldRead = true;
+  const groupName = "test.committed";
+  await withDownloadDialog(
+    groupName,
+    10000,
+    win => {
+      const db = server.rootFolder.getChildNamed(groupName).msgDatabase;
+      for (const key of [100, 9000, 9900]) {
+        const hdr = db.createNewHdrWithSpecificMsgKey(key);
+        hdr.messageId = `${key}@download-headers.invalid`;
+        db.addNewHdrToDB(hdr, false);
+      }
+      assertSettings(win, 500, true);
+      return "accept";
+    },
+    1,
+    "",
+    "",
+    folder => {
+      // Simulate a database commit during the download.
+      folder.msgDatabase.commit(Ci.nsMsgDBCommitType.kLargeCommit);
+    }
+  );
+  const db = server.rootFolder.getChildNamed(groupName).msgDatabase;
+  Assert.ok(
+    db.getMsgHdrForKey(100).isRead,
+    "Omitted header 100 should be marked read"
+  );
+  Assert.ok(
+    db.getMsgHdrForKey(9000).isRead,
+    "Omitted header 9000 should be marked read"
+  );
+  Assert.ok(
+    !db.getMsgHdrForKey(9900).isRead,
+    "Downloaded header 9900 should stay unread"
+  );
+});
+
+add_task(async function test_markOldReadSavesNewsrc() {
+  server.maxArticles = 500;
+  server.markOldRead = true;
+  await withDownloadDialog(
+    "test.newsrc",
+    10000,
+    win => {
+      assertSettings(win, 500, true);
+      return "accept";
+    },
+    1,
+    "",
+    "",
+    () => {
+      // Clear the flag set by subscribing to the group.
+      server.newsrcHasChanged = false;
+    }
+  );
+  Assert.ok(
+    server.newsrcHasChanged,
+    "Marking omitted headers read should cause the newsrc file to be saved"
+  );
+});
+
+add_task(async function test_markOldReadSkipsArticleZero() {
+  server.maxArticles = 500;
+  server.markOldRead = true;
+  const groupName = "test.zero";
+  const range = await withDownloadDialog(
+    groupName,
+    10001,
+    win => {
+      assertSettings(win, 500, true);
+      return "accept";
+    },
+    0,
+    "",
+    "0-100"
+  );
+  Assert.deepEqual(range, [9501, 10000], "The newest 500 should be requested");
+  const folder = server.rootFolder
+    .getChildNamed(groupName)
+    .QueryInterface(Ci.nsIMsgNewsFolder);
+  Assert.equal(
+    folder.newsrcLine.split(":")[1].trim(),
+    "1-9500",
+    "Omitted headers marked read should not include article 0"
+  );
 });
 
 add_task(async function test_downloadMoreThanAvailable() {

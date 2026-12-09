@@ -37,9 +37,13 @@ tags = ["archive"]
 
 ["browser_clickLinks.js"]
 
+["browser_confirmRepost.js"]
+
 ["browser_contentTabOpenWindow.js"]
 
 ["browser_contentTabRestore.js"]
+
+["browser_draftTemplateFolders.js"]
 
 ["browser_dragDropFolders.js"]
 run-if = [

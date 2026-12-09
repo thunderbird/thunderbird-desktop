@@ -25,7 +25,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "calendar",
+    logModule: "calendar",
     maxLogLevel: "Warn",
     maxLogLevelPref: "calendar.loglevel",
   });
@@ -746,7 +746,7 @@ export var itip = {
       const method = aActionFunc.method;
       if (lazy.cal.itip.promptCalendar(aActionFunc.method, aItipItem, aWindow)) {
         if (
-          method == "REQUEST" &&
+          (method == "REQUEST" || aActionFunc.needsInvitedAttendee) &&
           !lazy.cal.itip.promptInvitedAttendee(aWindow, aItipItem, Ci.calIItipItem[aResponse])
         ) {
           return false;
@@ -1099,11 +1099,14 @@ export var itip = {
               cancelled = true;
             },
             onOk(identity) {
-              att = new lazy.CalAttendee();
-              att.id = `mailto:${identity.email}`;
-              att.commonName = identity.fullName;
-              att.isOrganizer = false;
-              item.addAttendee(att);
+              att = item.getAttendeeById(`mailto:${identity.email}`);
+              if (!att) {
+                att = new lazy.CalAttendee();
+                att.id = `mailto:${identity.email}`;
+                att.commonName = identity.fullName;
+                att.isOrganizer = false;
+                item.addAttendee(att);
+              }
             },
           }
         );
@@ -1622,6 +1625,19 @@ function updateItem(item, itipItemItem) {
     newItem.alarmLastAck = oldItem.alarmLastAck;
     const cats = oldItem.getCategories();
     newItem.setCategories(cats);
+
+    const invitedAttendeeId = oldItem.getProperty("X-MOZ-INVITED-ATTENDEE");
+    if (invitedAttendeeId) {
+      // An identity picked in the identity prompt that is not on the guest
+      // list was only added locally, so the update does not carry it.
+      const oldAttendee = oldItem.getAttendeeById(invitedAttendeeId);
+      if (oldAttendee && !newItem.getAttendeeById(invitedAttendeeId)) {
+        newItem.addAttendee(oldAttendee.clone());
+      }
+      if (newItem.getAttendeeById(invitedAttendeeId)) {
+        newItem.setProperty("X-MOZ-INVITED-ATTENDEE", invitedAttendeeId);
+      }
+    }
   }
 
   const newItem = item.clone();
@@ -2041,6 +2057,7 @@ ItipItemFinder.prototype = {
     let rc = Cr.NS_OK;
     const method = this.mItipItem.receivedMethod.toUpperCase();
     let actionMethod = method;
+    let needsInvitedAttendee = false;
     const operations = [];
 
     if (this.mFoundItems.length > 0) {
@@ -2155,6 +2172,7 @@ ItipItemFinder.prototype = {
                 case "REQUEST": {
                   const newItem = updateItem(item, itipItemItem);
                   let att = itip.getInvitedAttendee(newItem);
+                  const isFallbackAttendee = !att;
                   if (!att) {
                     // fall back to using configured organizer
                     att = itip.createOrganizer(newItem.calendar);
@@ -2312,7 +2330,16 @@ ItipItemFinder.prototype = {
 
                       const isMinorUpdate = itip.getSequence(newItem) == itip.getSequence(item);
                       actionMethod = isMinorUpdate ? method + ":UPDATE-MINOR" : method + ":UPDATE";
+                      needsInvitedAttendee ||= isFallbackAttendee;
                       operations.push((opListener, partStat, extResponse) => {
+                        // Use the identity picked in the identity prompt, if any.
+                        const picked =
+                          isFallbackAttendee &&
+                          itip.getInvitedAttendee(itipItemItem, item.calendar);
+                        if (picked) {
+                          att = picked;
+                          newItem.setProperty("X-MOZ-INVITED-ATTENDEE", picked.id);
+                        }
                         if (!partStat) {
                           // keep PARTSTAT
                           const att_ = itip.getInvitedAttendee(item);
@@ -2629,6 +2656,7 @@ ItipItemFinder.prototype = {
         }
       };
       actionFunc.method = actionMethod;
+      actionFunc.needsInvitedAttendee = needsInvitedAttendee;
     }
 
     this.mOptionsFunc(this.mItipItem, rc, actionFunc, this.mFoundItems);

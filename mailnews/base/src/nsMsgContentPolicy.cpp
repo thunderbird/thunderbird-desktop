@@ -28,6 +28,7 @@
 #include "mozilla/Preferences.h"
 #include "mozilla/SyncRunnable.h"
 #include "nsIObserverService.h"
+#include "nsURLHelper.h"
 
 using namespace mozilla;
 using namespace mozilla::mailnews;
@@ -87,8 +88,11 @@ uint32_t nsMsgContentPolicy::GetRemoteContentPermissionForSender(
   if (emailAddress.IsEmpty()) return nsIPermissionManager::UNKNOWN_ACTION;
 
   auto getPermission = [&](const nsACString& address) -> uint32_t {
-    nsAutoCString mailSpec("chrome://messenger/content/email=");
-    mailSpec.Append(address);
+    // Must match RemoteContentUtils.senderPermissionURI.
+    nsAutoCString escaped(address);
+    escaped.ReplaceSubstring("#"_ns, "%23"_ns);
+    escaped.ReplaceSubstring("?"_ns, "%3F"_ns);
+    nsAutoCString mailSpec("chrome://messenger/content/email="_ns + escaped);
     nsCOMPtr<nsIURI> mailURI;
     nsresult lookupRv = NS_NewURI(getter_AddRefs(mailURI), mailSpec);
     if (NS_FAILED(lookupRv)) return nsIPermissionManager::UNKNOWN_ACTION;
@@ -320,6 +324,53 @@ nsMsgContentPolicy::ShouldLoad(nsIURI* aContentLocation, nsILoadInfo* aLoadInfo,
         *aDecision = nsIContentPolicy::ACCEPT;  // (1)
     }
     return NS_OK;  // (2) and (3)
+  }
+
+#ifdef MOZ_REMOTE_READER
+  if (aContentLocation->SchemeIs("mail-message") &&
+      aRequestingLocation->SchemeIs("mail-message")) {
+    // Basically the "same origin" check as above, except mail-message URLs
+    // don't implement nsIMsgMessageUrl.
+    nsAutoCString contentQuery;
+    aContentLocation->GetQuery(contentQuery);
+
+    nsAutoCString requestQuery;
+    aRequestingLocation->GetQuery(requestQuery);
+
+    nsAutoCString contentFolder;
+    nsAutoCString contentKey;
+    nsAutoCString requestFolder;
+    nsAutoCString requestKey;
+    if (URLParams::Extract(contentQuery, "folder"_ns, contentFolder) &&
+        URLParams::Extract(requestQuery, "folder"_ns, requestFolder) &&
+        contentFolder.Equals(requestFolder) &&
+        URLParams::Extract(contentQuery, "key"_ns, contentKey) &&
+        URLParams::Extract(requestQuery, "key"_ns, requestKey) &&
+        contentKey.Equals(requestKey)) {
+      return acceptContent();
+    }
+
+    nsAutoCString contentPath;
+    nsAutoCString requestPath;
+    if (URLParams::Extract(contentQuery, "path"_ns, contentPath) &&
+        URLParams::Extract(requestQuery, "path"_ns, requestPath) &&
+        contentPath.Equals(requestPath)) {
+      return acceptContent();
+    }
+  }
+#endif  // MOZ_REMOTE_READER
+
+  // Allow an ai: page to load resources from its own origin.
+  if (aContentLocation->SchemeIs("ai")) {
+    bool isSameOrigin = false;
+    if (loadingPrincipal && loadingPrincipal->GetIsContentPrincipal() &&
+        aRequestingLocation->SchemeIs("ai") &&
+        NS_SUCCEEDED(
+            loadingPrincipal->IsSameOrigin(aContentLocation, &isSameOrigin)) &&
+        isSameOrigin) {
+      return acceptContent();
+    }
+    return NS_OK;
   }
 
   // If exposed protocol not covered by the test above or protocol that has been
@@ -779,6 +830,14 @@ nsresult nsMsgContentPolicy::SetDisableItemsOnMailNewsUrlDocshells(
   NS_ENSURE_ARG_POINTER(aContentLocation);
   NS_ENSURE_ARG_POINTER(aLoadInfo);
 
+  // nsDocShell::PerformRetargeting checks loads into a new window (e.g.
+  // target="_blank") against the content policy before the window exists,
+  // with the loadInfo of the source document. The browsing context below
+  // would then be the source document's, which must not be altered.
+  if (aLoadInfo->GetSkipContentPolicyCheckForWebRequest()) {
+    return NS_OK;
+  }
+
   RefPtr<mozilla::dom::BrowsingContext> browsingContext =
       aLoadInfo->GetTargetBrowsingContext();
   if (!browsingContext) {
@@ -816,7 +875,7 @@ nsresult nsMsgContentPolicy::SetDisableItemsOnMailNewsUrlDocshells(
     rv = browsingContext->SetAllowContentRetargetingOnChildren(false);
     NS_ENSURE_SUCCESS(rv, rv);
 
-    // See displayMessage() in aboutMessage.js.
+    // See sandboxMessageBrowser() in aboutMessage.js.
 
     // NOTE! Do not set single sandboxing flags only. Sandboxing -  when used -
     // starts off with all things sandboxed, and individual sandbox keywords

@@ -9,6 +9,7 @@
 #include "ErrorList.h"
 #include "ImapTypes.h"
 #include "mozilla/RefPtr.h"
+#include "mozilla/TextUtils.h"
 #include "msgCore.h"
 #include "CopyMessageStreamListener.h"
 #include "nsDebug.h"
@@ -29,6 +30,7 @@
 #include "nsImapUrl.h"
 #include "nsMsgUtils.h"
 #include "nsIMsgMailSession.h"
+#include "nsIMsgTagService.h"
 #include "nsITransactionManager.h"
 #include "nsIMsgTransactionService.h"
 #include "../public/nsIImapHostSessionList.h"
@@ -1219,15 +1221,18 @@ NS_IMETHODIMP nsImapMailFolder::SetBoxFlags(int32_t aBoxFlags) {
   else
     newFlags &= ~nsMsgFolderFlags::ImapPersonal;
 
-  // The following are all flags returned by XLIST.
+  // The following are all flags returned by XLIST, so flags the server told us
+  // about. They are locked below, unlike a special use flag this folder may
+  // have for any other reason, e.g. matching the default trash folder name.
   // nsImapIncomingServer::DiscoveryDone checks for these folders.
-  if (m_boxFlags & kImapDrafts) newFlags |= nsMsgFolderFlags::Drafts;
+  uint32_t serverFlags = 0;
+  if (m_boxFlags & kImapDrafts) serverFlags |= nsMsgFolderFlags::Drafts;
 
-  if (m_boxFlags & kImapSpam) newFlags |= nsMsgFolderFlags::Junk;
+  if (m_boxFlags & kImapSpam) serverFlags |= nsMsgFolderFlags::Junk;
 
-  if (m_boxFlags & kImapSent) newFlags |= nsMsgFolderFlags::SentMail;
+  if (m_boxFlags & kImapSent) serverFlags |= nsMsgFolderFlags::SentMail;
 
-  if (m_boxFlags & kImapInbox) newFlags |= nsMsgFolderFlags::Inbox;
+  if (m_boxFlags & kImapInbox) serverFlags |= nsMsgFolderFlags::Inbox;
 
   if (m_boxFlags & kImapXListTrash) {
     nsCOMPtr<nsIImapIncomingServer> imapServer;
@@ -1235,27 +1240,41 @@ NS_IMETHODIMP nsImapMailFolder::SetBoxFlags(int32_t aBoxFlags) {
     (void)GetImapIncomingServer(getter_AddRefs(imapServer));
     if (imapServer) imapServer->GetDeleteModel(&deleteModel);
     if (deleteModel == nsMsgImapDeleteModels::MoveToTrash) {
-      // Find out if there is no folder flagged as trash currently.
+      // Find out if another folder is flagged as trash currently.
       nsCOMPtr<nsIMsgFolder> rootFolder;
       GetRootFolder(getter_AddRefs(rootFolder));
       if (rootFolder) {
         nsCOMPtr<nsIMsgFolder> trashFolder;
         rootFolder->GetFolderWithFlags(nsMsgFolderFlags::Trash,
                                        getter_AddRefs(trashFolder));
-        if (!trashFolder) {
-          // No folder flagged as "Trash" so flag this folder (having
+        if (!trashFolder ||
+            SameCOMIdentity(trashFolder, static_cast<nsIMsgFolder*>(this))) {
+          // No other folder flagged as "Trash" so flag this folder (having
           // boxflag kImapXListTrash) as THE trash folder.
-          newFlags |= nsMsgFolderFlags::Trash;
+          serverFlags |= nsMsgFolderFlags::Trash;
         }
       }
     }
   }
   // Treat the GMail all mail folder as the archive folder.
   if (m_boxFlags & kImapAllMail)
-    newFlags |= nsMsgFolderFlags::Archive | nsMsgFolderFlags::AllMail;
-  if (m_boxFlags & kImapArchive) newFlags |= nsMsgFolderFlags::Archive;
+    serverFlags |= nsMsgFolderFlags::Archive | nsMsgFolderFlags::AllMail;
+  if (m_boxFlags & kImapArchive) serverFlags |= nsMsgFolderFlags::Archive;
 
-  mLockedFlags = newFlags & nsMsgFolderFlags::SpecialUse;
+  newFlags |= serverFlags;
+  // The INBOX is defined by the protocol rather than by our own guesswork, so
+  // lock its flag as well, however it was set.
+  if (newFlags & nsMsgFolderFlags::Inbox) {
+    serverFlags |= nsMsgFolderFlags::Inbox;
+  }
+  // The trash folder flag is not locked, unlike the other special use flags.
+  // Whether the folder the server calls its trash folder is in use as such is
+  // up to the account: the delete model may not use a trash folder at all, and
+  // the user may pick another folder. What the server said isn't forgotten
+  // when the flag goes, since kImapXListTrash above is how
+  // nsImapIncomingServer::UpdateTrashFolderFlag finds the folder again.
+  mLockedFlags =
+      serverFlags & nsMsgFolderFlags::SpecialUse & ~nsMsgFolderFlags::Trash;
   SetFlags(newFlags);
   return NS_OK;
 }
@@ -4571,6 +4590,47 @@ nsresult nsImapMailFolder::HandleCustomFlags(nsMsgKey msgKey,
                                              nsCString& keywords) {
   nsresult rv = GetDatabase();
   NS_ENSURE_SUCCESS(rv, rv);
+
+  // IMAP user-defined keywords can be created by other clients or server-side
+  // rules. Make them available as Thunderbird tags instead of requiring a
+  // matching local tag definition to already exist. Keep the server spelling
+  // as the user-visible tag name before normalizing message keywords below.
+  nsTArray<nsCString> serverKeywords;
+  ParseString(keywords, ' ', serverKeywords);
+  nsCOMPtr<nsIMsgTagService> tagService = mozilla::components::Tag::Service();
+  for (const auto& keyword : serverKeywords) {
+    if (keyword.IsEmpty() || keyword.First() == '$' ||
+        keyword.Equals("Junk", nsCaseInsensitiveCStringComparator) ||
+        keyword.Equals("NonJunk", nsCaseInsensitiveCStringComparator) ||
+        keyword.Equals("NotJunk", nsCaseInsensitiveCStringComparator)) {
+      continue;
+    }
+
+    // Only expose keywords as editable tags if StoreCustomKeywords can send
+    // them back to the server. Keep the server's keyword untouched in the
+    // message database, even when it cannot be represented as an editable tag.
+    bool canStoreKeyword = true;
+    for (uint32_t i = 0; i < keyword.Length(); i++) {
+      unsigned char c = keyword.CharAt(i);
+      if (mozilla::IsAsciiAlphanumeric(c)) {
+        continue;
+      }
+      if (c <= 0x20 || c >= 0x7F || strchr("()[]{}%*\"\\<>;", c)) {
+        canStoreKeyword = false;
+        break;
+      }
+    }
+    if (!canStoreKeyword) {
+      continue;
+    }
+
+    nsAutoString tagName;
+    if (NS_FAILED(tagService->GetTagForKey(keyword, tagName)) ||
+        tagName.IsEmpty()) {
+      tagService->AddTagForKey(keyword, NS_ConvertUTF8toUTF16(keyword),
+                               EmptyCString(), EmptyCString());
+    }
+  }
 
   ToLowerCase(keywords);
   bool messageClassified = true;

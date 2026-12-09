@@ -363,7 +363,10 @@ var commandController = {
       } else {
         MailUtils.batchByFolder(
           gDBView.getSelectedMsgHdrs(),
-          (folder, messages) =>
+          (folder, messages) => {
+            if (folder == destFolder) {
+              return;
+            }
             MailServices.copy.copyMessages(
               folder,
               messages,
@@ -372,7 +375,8 @@ var commandController = {
               null /* listener */,
               true /* interactive */,
               true /* allowUndo */
-            )
+            );
+          }
         );
       }
       Services.prefs.setStringPref(
@@ -752,13 +756,21 @@ var commandController = {
       case "cmd_editDraftMsg":
         return (
           numSelectedMessages >= 1 &&
-          folder()?.isSpecialFolder(Ci.nsMsgFolderFlags.Drafts, true)
+          !!(
+            folder()?.getNearestFlags(
+              Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+            ) & Ci.nsMsgFolderFlags.Drafts
+          )
         );
       case "cmd_newMsgFromTemplate":
       case "cmd_editTemplateMsg":
         return (
           numSelectedMessages >= 1 &&
-          folder()?.isSpecialFolder(Ci.nsMsgFolderFlags.Templates, true)
+          !!(
+            folder()?.getNearestFlags(
+              Ci.nsMsgFolderFlags.Drafts | Ci.nsMsgFolderFlags.Templates
+            ) & Ci.nsMsgFolderFlags.Templates
+          )
         );
       case "cmd_replyGroup":
         return (
@@ -1298,6 +1310,7 @@ var dbViewWrapperListener = {
     for (const col of ThreadPaneColumns.getCustomColumns()) {
       gDBView.addColumnHandler(col.id, col.handler);
     }
+    window.threadPane.updateCardColumns();
     window.threadPane.setTreeView(gDBView);
     window.threadPane.restoreSortIndicator();
     window.threadPane.restoreThreadState(gViewWrapper.isSingleFolder);

@@ -7,7 +7,7 @@ import { cal } from "resource:///modules/calendar/calUtils.sys.mjs";
 const lazy = {};
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    prefix: "calendar",
+    logModule: "calendar",
     maxLogLevel: "Warn",
     maxLogLevelPref: "calendar.loglevel",
   });
@@ -72,7 +72,7 @@ CalMimeConverter.prototype = {
       }
     }
 
-    this.mailChannel.imipItem = itipItem;
+    this.mailChannel.imipItemString = data;
 
     return msgOverlay;
   },

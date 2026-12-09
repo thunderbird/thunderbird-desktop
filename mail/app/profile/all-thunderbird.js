@@ -336,7 +336,7 @@ pref("extensions.dss.switchPending", false);    // Non-dynamic switch pending af
 // Don't show recommendations on the extension and theme list views.
 pref("extensions.htmlaboutaddons.recommendations.enabled", false);
 // Don't allow content scripts on these web sites
-pref("extensions.webextensions.restrictedDomains", "accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,install.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com,addons.thunderbird.net");
+pref("extensions.webextensions.restrictedDomains", "accounts-static.cdn.mozilla.net,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,install.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com,addons.thunderbird.net");
 
 // Define Thunderbird specific add-on related URLs (not used in toolkit code).
 pref("extensions.canonicalAddonServer.url", "https://addons.thunderbird.net");
@@ -1647,3 +1647,9 @@ pref("widget.macos.native-anchored-menus", false);
 
 // The color used to style primary buttons and elements.
 pref("mail.appearance.accentColor", "accent-color");
+
+#ifdef MOZ_REMOTE_READER
+// Load messages in a child-process browser, not a parent-process browser.
+// Experimental: many things do not work.
+pref("mail.reader.remote", false);
+#endif

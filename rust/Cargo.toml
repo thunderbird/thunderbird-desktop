@@ -264,6 +264,8 @@ icu_properties = { path = "../../third_party/rust/icu_properties" }
 icu_properties_data = { path = "../../third_party/rust/icu_properties_data" }
 autocfg = { path = "../../third_party/rust/autocfg" }
 cc = { path = "../../third_party/rust/cc" }
+multiversion-macros = { path = "../../third_party/rust/multiversion-macros" }
+uniffi_internal_macros = { path = "../../third_party/rust/uniffi_internal_macros" }
 goblin = { path = "../../build/rust/goblin" }
 num-derive = { path = "../../build/rust/num-derive" }
 getrandom = { path = "../../build/rust/getrandom" }
@@ -275,7 +277,6 @@ hashbrown_0_16 = { package = "hashbrown", path = "../../build/rust/hashbrown" }
 hashlink = { path = "../../build/rust/hashlink" }
 thiserror = { path = "../../build/rust/thiserror" }
 toml_0_5 = { package = "toml", path = "../../build/rust/toml-0.5" }
-toml_0_9 = { package = "toml", path = "../../build/rust/toml" }
 js-sys = { path = "../../build/rust/dummy-web/js-sys" }
 wasm-bindgen = { path = "../../build/rust/dummy-web/wasm-bindgen" }
 web-sys = { path = "../../build/rust/dummy-web/web-sys" }
@@ -307,6 +308,7 @@ context_id = { path = "../../third_party/application-services/components/context
 error-support = { path = "../../third_party/application-services/components/support/error" }
 filter_adult = { path = "../../third_party/application-services/components/filter_adult" }
 interrupt-support = { path = "../../third_party/application-services/components/support/interrupt" }
+metrics-support = { path = "../../third_party/application-services/components/support/metrics" }
 relevancy = { path = "../../third_party/application-services/components/relevancy" }
 search = { path = "../../third_party/application-services/components/search" }
 sql-support = { path = "../../third_party/application-services/components/support/sql" }

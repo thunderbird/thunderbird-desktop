@@ -188,7 +188,7 @@ class ConversationView extends HTMLElement {
       const formatter = new Intl.ListFormat(
         Services.appinfo.name == "xpcshell"
           ? "en-US"
-          : Services.locale.appLocalesAsBCP47,
+          : Services.locale.appLocales,
         {
           style: "narrow",
           type: "conjunction",
@@ -245,6 +245,8 @@ class ConversationView extends HTMLElement {
 
     const paragraph = article.querySelector("p");
     this.#generateSnippet(message, paragraph);
+
+    article.firstElementChild.classList.toggle("is-unread", !message.isRead);
 
     article.firstElementChild.addEventListener(
       "click",

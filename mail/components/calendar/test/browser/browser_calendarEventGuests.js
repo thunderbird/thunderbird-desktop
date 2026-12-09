@@ -20,7 +20,7 @@ add_setup(async function () {
   });
   registerCleanupFunction(() => SpecialPowers.popPrefEnv());
   Assert.equal(
-    Services.locale.appLocalesAsBCP47[0],
+    Services.locale.appLocales[0],
     "en-US",
     "The app locale should be en-US"
   );
@@ -117,7 +117,7 @@ async function loadEvent(event) {
 async function resetToCreate() {
   dialog.setCalendarEventRoute();
   await TestUtils.waitForCondition(
-    () => dialog.mode == "create",
+    () => selectEventState(dialog, "selectDialogMode") == "create",
     "The dialog should enter create mode"
   );
 }
