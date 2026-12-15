@@ -1,8 +1,8 @@
 ---
 GECKO_BASE_REPOSITORY: https://hg.mozilla.org/mozilla-unified
 GECKO_HEAD_REPOSITORY: https://hg.mozilla.org/releases/mozilla-beta
-GECKO_HEAD_REF: FIREFOX_163_0b2_RELEASE
-GECKO_HEAD_REV: 1614b00ed898be271b72d2d02fde921f408966d0
+GECKO_HEAD_REF: FIREFOX_163_0b4_RELEASE
+GECKO_HEAD_REV: 355203222ed8355ca1dc85a8527910a596046d9c
 
 ### For comm-central
 # GECKO_BASE_REPOSITORY: https://hg.mozilla.org/mozilla-unified
